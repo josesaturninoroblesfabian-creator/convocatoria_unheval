@@ -7,6 +7,7 @@ import { url } from "../lib/ui";
 
 const props = defineProps({
     applicationId: Number,
+    category: String,
     template: Object,
     progress: Object,
     ownEvaluation: Object,
@@ -16,12 +17,28 @@ const props = defineProps({
     documents: Array,
     documentRequirements: Array,
 });
+defineEmits(["view-document"]);
 const byVacancy = computed(() => props.template.byVacancy);
+const documentsByKey = computed(
+    () =>
+        new Map(
+            props.documents.map((document) => [
+                document.requirement_key,
+                document,
+            ]),
+        ),
+);
 
 const phase = computed(() => props.progress?.stage);
 const proposal = computed(() => props.progress?.proposal);
 const outcome = computed(() => props.progress?.outcome);
 const minimums = computed(() => props.progress?.minimums);
+const internalMaximum = computed(() =>
+    props.template.internal.reduce(
+        (total, rubric) => total + Number(rubric.max),
+        0,
+    ),
+);
 const hasConfirmed = computed(() => props.progress?.ownExternal != null);
 const adjustmentRevision = ref(null);
 const adjusting = computed(() => adjustmentRevision.value !== null);
@@ -79,7 +96,7 @@ function meritSubtotal(rubric, quantities, includePending = false) {
     const exclusive = {};
     for (const entry of props.merits) {
         const criterion = props.meritCriteria[entry.criterion];
-        if (criterion?.rubric !== rubric.key) continue;
+        if (criterion?.rubric !== rubric.key || !documentFor(entry)) continue;
         const quantity =
             quantities[entry.id] ?? (includePending ? entry.quantity : 0);
         if (
@@ -116,10 +133,7 @@ const externalTotals = computed(() =>
     ),
 );
 const documentFor = (entry) =>
-    props.documents.find(
-        (document) =>
-            document.requirement_key === (entry.reuse || "merito_" + entry.id),
-    );
+    documentsByKey.value.get(entry.reuse || "merito_" + entry.id);
 const syllabusDocuments = computed(() =>
     props.documents.flatMap((document) => {
         const requirement = props.documentRequirements.find(
@@ -167,14 +181,6 @@ function startAdjustment() {
     adjustmentRevision.value = proposal.value.revision;
 }
 
-function approveAllDeclaredMerits() {
-    for (const entry of props.merits) {
-        const doc = documentFor(entry);
-        form.merits[entry.id] =
-            doc?.review_status === "NO_CUMPLE" ? 0 : entry.quantity;
-    }
-}
-
 function cancelAdjustment() {
     adjustmentRevision.value = null;
     form.resetAndClearErrors();
@@ -200,7 +206,12 @@ function reviewSubmission() {
             ]),
         );
     } else if (action.value === "proponer" && byVacancy.value) {
-        payload.merits = form.merits;
+        payload.merits = Object.fromEntries(
+            props.merits.map((entry) => [
+                entry.id,
+                documentFor(entry) ? form.merits[entry.id] : 0,
+            ]),
+        );
     } else if (action.value !== "confirmar") {
         payload.scores = Object.fromEntries(
             activeCriteria.value.map(({ key }) => [key, form.scores[key]]),
@@ -252,6 +263,7 @@ function refresh() {
                     ? "Rúbricas de la plaza"
                     : "Nombramiento docente · rúbrica de referencia"
             }}</strong>
+            <p v-if="category">{{ category }}</p>
             <p v-if="minimums">
                 Mínimos para esta plaza:
                 {{ points.format(minimums.external) }} externos,
@@ -381,14 +393,6 @@ function refresh() {
                     }}
                     pts) queda eliminado automáticamente en Etapa 2.
                 </p>
-                <button
-                    v-if="isEditing('EXTERNA') && merits.length"
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="approveAllDeclaredMerits"
-                >
-                    Acreditar todas las cantidades declaradas
-                </button>
             </div>
             <div
                 v-if="phase === 'INTERNA' && isEditing('INTERNA')"
@@ -397,7 +401,8 @@ function refresh() {
                 <div class="row between wrap">
                     <strong
                         >Mi puntaje interno en borrador:
-                        {{ points.format(draftTotal) }} / 45 puntos</strong
+                        {{ points.format(draftTotal) }} /
+                        {{ points.format(internalMaximum) }} puntos</strong
                     >
                     <span
                         v-if="minimums"
@@ -416,9 +421,9 @@ function refresh() {
                     </span>
                 </div>
                 <p>
-                    Cada jurado califica por separado Sílabo (7.5 pts), Clase
-                    Modelo (25 pts) y Entrevista Personal (12.5 pts). El sistema
-                    promediará las tres calificaciones.
+                    Cada jurado califica los rubros de la plaza. El sistema
+                    promedia las calificaciones internas y suma el puntaje
+                    externo.
                 </p>
             </div>
             <details
@@ -592,9 +597,12 @@ function refresh() {
                                     )
                                 "
                             >
-                                Ver sustento
-                                {{ entry.reuse ? "de aptitud" : "" }}
+                                Ver PDF
+                                {{ entry.reuse ? "vinculado" : "del mérito" }}
                             </button>
+                            <p v-else class="muted">
+                                Sin PDF adjunto · 0 puntos
+                            </p>
                             <p
                                 v-if="
                                     entry.reuse &&
@@ -609,7 +617,11 @@ function refresh() {
                                         : "No cumple"
                                 }}
                             </p>
-                            <label v-if="isEditing(group.stage)">
+                            <label
+                                v-if="
+                                    isEditing(group.stage) && documentFor(entry)
+                                "
+                            >
                                 Cantidad acreditada (cero si se rechaza)
                                 <input
                                     v-model.number="form.merits[entry.id]"

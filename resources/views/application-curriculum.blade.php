@@ -39,4 +39,19 @@
             @endforelse
         </tbody>
     </table>
+
+    <h2>Aspectos internos · Sílabos</h2>
+    <table>
+        <thead><tr><th>Requisito</th><th>Archivo</th></tr></thead>
+        <tbody>
+            @forelse (collect($requirements)->where('section', 'internos') as $key => $requirement)
+                <tr>
+                    <td>{{ $requirement['label'] }}</td>
+                    <td>{{ $documents[$key]->name ?? 'Sin adjuntar' }}</td>
+                </tr>
+            @empty
+                <tr><td colspan="2">La plaza no solicita archivos para esta etapa.</td></tr>
+            @endforelse
+        </tbody>
+    </table>
 @endsection

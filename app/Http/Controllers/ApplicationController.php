@@ -67,14 +67,21 @@ class ApplicationController extends Controller
         $report = $screening->assess($application);
         $publications = $application->vacancy->stage_publications ?? [];
         $externalResult = collect($publications['external']['rows'] ?? [])->firstWhere('reference', $application->reference);
+        $documentRequirements = $screening->documents($application);
+        $usesRubrics = VacancyEvaluationWorkflow::configured($application->vacancy);
+        $acceptsMerits = ! $application->submitted_at && $usesRubrics;
 
         return Inertia::render('Application', [
             'application' => VacancyEvaluationWorkflow::applicantView($application),
             'screening' => $report,
-            'documentRequirements' => $screening->documents($application),
+            'documentRequirements' => $documentRequirements,
             'curriculumIndex' => VacancyEvaluationWorkflow::curriculumIndex($application),
-            'meritCriteria' => ! $application->submitted_at && VacancyEvaluationWorkflow::configured($application->vacancy)
+            'meritCriteria' => $acceptsMerits
                 ? VacancyEvaluationWorkflow::criteria($application->vacancy) : [],
+            'academicMeritSuggestions' => $acceptsMerits ? array_values(array_intersect_key(
+                VacancyEvaluationWorkflow::academicMeritSuggestions($application->vacancy, $application->form_data ?? []),
+                array_flip(array_column($documentRequirements, 'key')),
+            )) : [],
             'appeals' => $application->appeals,
             'appealEligibility' => [
                 'reconsideracion' => [
@@ -86,7 +93,7 @@ class ApplicationController extends Controller
                     'external' => $appeals->canFileApelacion($application, 'external'),
                 ],
             ],
-            'evaluationStatus' => VacancyEvaluationWorkflow::configured($application->vacancy) ? [
+            'evaluationStatus' => $usesRubrics ? [
                 'calendar' => VacancyEvaluationWorkflow::windows($application->vacancy),
                 'aptitudePublished' => isset($publications['aptitude']),
                 'advanced' => ($externalResult['result'] ?? null) === 'SUPERA_EXTERNA',
@@ -96,6 +103,9 @@ class ApplicationController extends Controller
                 'accreditedMerits' => $externalResult ? $application->external_evaluation['merits'] ?? [] : [],
                 'externalMinimum' => $application->vacancy->external_evaluation['minimum'] ?? null,
                 'externalMaximum' => $application->vacancy->external_evaluation['maximum'] ?? 55,
+                'internalMinimum' => $application->vacancy->internal_evaluation['minimum'],
+                'internalMaximum' => $application->vacancy->internal_evaluation['maximum'],
+                'totalMinimum' => VacancyEvaluationWorkflow::template($application)['minimums'][$application->vacancy->category]['total'],
                 'result' => $application->recruitmentCall->results_published_at ? $application->evaluation_outcome : null,
             ] : null,
             'profileCredentials' => $application->status === 'BORRADOR'
@@ -227,18 +237,28 @@ class ApplicationController extends Controller
             $workflow->assertOpen($call);
             abort_unless($locked->status === 'BORRADOR' && VacancyEvaluationWorkflow::configured($locked->vacancy), 409);
             $criteria = VacancyEvaluationWorkflow::criteria($locked->vacancy);
-            $reusableKeys = array_column(array_filter(
-                $screening->documents($locked),
-                fn (array $requirement): bool => in_array($requirement['section'], ['administrativos', 'curriculo'], true)
-                    && $requirement['key'] !== 'bonificacion_discapacidad',
-            ), 'key');
+            $requirements = collect($screening->documents($locked))->keyBy('key');
+            $previousMerits = array_column(VacancyEvaluationWorkflow::evidence($locked), null, 'id');
+            $linkedCriteria = [];
             foreach ($data['merits'] as $index => $entry) {
                 if (! isset($criteria[$entry['criterion']])) {
                     throw ValidationException::withMessages(["merits.$index.criterion" => 'Elige un criterio de esta plaza.']);
                 }
-                if (! empty($entry['reuse']) && ! in_array($entry['reuse'], $reusableKeys, true)) {
-                    throw ValidationException::withMessages(["merits.$index.reuse" => 'Elige un sustento de aptitud de esta plaza.']);
+                $key = $entry['reuse'] ?? null;
+                if (! $key) {
+                    continue;
                 }
+                $requirement = $requirements->get($key);
+                $previous = $previousMerits[$entry['id']] ?? [];
+                $retainsLegacyLink = ($previous['reuse'] ?? null) === $key && $previous['criterion'] === $entry['criterion']
+                    && $entry['quantity'] <= $previous['quantity'];
+                if (! $requirement || (($requirement['section'] !== 'curriculo' || $key === 'cv') && ! $retainsLegacyLink)) {
+                    throw ValidationException::withMessages(["merits.$index.reuse" => 'Vincula un PDF del perfil declarado o adjunta un sustento propio del mérito.']);
+                }
+                if (isset($linkedCriteria[$key][$entry['criterion']])) {
+                    throw ValidationException::withMessages(["merits.$index.reuse" => 'Este sustento ya está vinculado a otro mérito del mismo criterio.']);
+                }
+                $linkedCriteria[$key][$entry['criterion']] = true;
             }
             $updatedFormData = [...($locked->form_data ?? []), 'merits' => $data['merits']];
             $locked->fill(['form_data' => $updatedFormData]);

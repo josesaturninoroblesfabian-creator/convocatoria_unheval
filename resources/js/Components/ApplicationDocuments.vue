@@ -100,6 +100,7 @@ function selectFile(event, key) {
                             {{ documents[requirement.key].review_notes }}
                         </div>
                     </template>
+                    <slot name="actions" :requirement="requirement" />
                 </div>
             </div>
             <label

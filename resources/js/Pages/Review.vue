@@ -9,7 +9,7 @@ import NombramientoEvaluation from "../Components/NombramientoEvaluation.vue";
 import Badge from "../Components/Badge.vue";
 import Errors from "../Components/Errors.vue";
 import { academicCredentialLabels } from "../lib/screening";
-import { url, date, shortRef } from "../lib/ui";
+import { url, date, label, shortRef } from "../lib/ui";
 const props = defineProps({
     application: Object,
     screening: Object,
@@ -591,6 +591,7 @@ function submitResolve() {
                     v-else-if="evaluationTemplate"
                     :key="application.id"
                     :application-id="application.id"
+                    :category="label(application.vacancy.category)"
                     :template="evaluationTemplate"
                     :progress="evaluationProgress"
                     :own-evaluation="ownEvaluation"

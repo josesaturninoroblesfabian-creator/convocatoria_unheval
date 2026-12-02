@@ -164,6 +164,42 @@ class StructuredApplicationTest extends TestCase
         $this->assertFalse($requirements->has($degreeKey));
     }
 
+    public function test_folder_b_adds_later_credentials_and_requires_distinct_relevant_supports(): void
+    {
+        $application = $this->application(['academic_credentials' => true]);
+        $application->vacancy->update([
+            'category' => 'PRINCIPAL',
+            'requirements' => [['key' => 'solicitud', 'label' => 'Solicitud', 'required' => true]],
+            'external_evaluation' => ExternalEvaluationRubric::template('NOMBRAMIENTO', 'PRINCIPAL'),
+            'internal_evaluation' => InternalEvaluationRubric::template('NOMBRAMIENTO', 'PRINCIPAL'),
+        ]);
+        $title = ['id' => (string) Str::uuid(), 'kind' => 'titulo', 'name' => 'Título de prueba', 'institution' => 'Universidad de prueba', 'awarded_at' => '2012-01-01'];
+        $doctorate = [...$title, 'id' => (string) Str::uuid(), 'kind' => 'doctor', 'name' => 'Doctorado de prueba'];
+        $data = [...$this->payload(), 'credentials' => [$title]];
+        $profileRoute = route('applications.form', $application);
+        $meritsRoute = route('applications.merits', $application);
+        $this->actingAs($application->user)->put($profileRoute, $data)->assertSessionHas('success');
+
+        $data['credentials'][] = $doctorate;
+        $this->put($profileRoute, $data)->assertSessionHas('success');
+        $this->put($profileRoute, $data)->assertSessionHas('success');
+        $response = $this->get(route('applications.show', $application));
+        $response->assertInertia(fn (Assert $page) => $page
+            ->has('curriculumIndex', 2)
+            ->where('evaluationStatus.externalMinimum', 36)
+            ->where('evaluationStatus.internalMinimum', 34)
+            ->where('evaluationStatus.totalMinimum', 70));
+        $merits = $application->fresh()->form_data['merits'];
+        $this->assertSame(['acad_'.$title['id'], 'acad_'.$doctorate['id']], array_column($merits, 'reuse'));
+        $this->assertSame('10.000', $application->fresh()->declared_score);
+
+        $this->put($meritsRoute, ['merits' => [[...$merits[0], 'reuse' => 'solicitud']]])
+            ->assertSessionHasErrors('merits.0.reuse');
+        $this->put($meritsRoute, ['merits' => [...$merits, [...$merits[1], 'id' => (string) Str::uuid()]]])
+            ->assertSessionHasErrors('merits.2.reuse');
+        $this->assertSame($merits, $application->fresh()->form_data['merits']);
+    }
+
     public function test_insufficient_experience_is_saved_but_blocks_documents_and_submission(): void
     {
         $application = $this->application();

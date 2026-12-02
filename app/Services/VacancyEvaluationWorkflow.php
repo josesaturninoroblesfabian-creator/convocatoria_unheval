@@ -170,14 +170,11 @@ class VacancyEvaluationWorkflow
 
     public static function meritsAfterProfileUpdate(Vacancy $vacancy, array $previous, array $data, array $documentKeys): array
     {
-        $suggestions = self::academicMeritSuggestions($vacancy, $data);
-        if (! array_key_exists('merits', $previous)) {
-            return array_values(array_map(fn (array $entry): array => ['id' => (string) Str::uuid(), ...$entry], $suggestions));
-        }
-
-        $previousSuggestions = self::academicMeritSuggestions($vacancy, $previous);
+        $suggestions = array_intersect_key(self::academicMeritSuggestions($vacancy, $data), array_flip($documentKeys));
+        $previousSuggestions = array_key_exists('merits', $previous) ? self::academicMeritSuggestions($vacancy, $previous) : [];
         $merits = [];
-        foreach ($previous['merits'] as $entry) {
+        $linked = [];
+        foreach ($previous['merits'] ?? [] as $entry) {
             $key = $entry['reuse'] ?? null;
             if ($key && ! in_array($key, $documentKeys, true)) {
                 continue;
@@ -189,14 +186,22 @@ class VacancyEvaluationWorkflow
                 $entry = [...$entry, ...$suggestions[$key]];
             }
             $merits[] = $entry;
+            if ($key) {
+                $linked[$key] = true;
+            }
+        }
+        foreach (array_diff_key($suggestions, $previousSuggestions, $linked) as $entry) {
+            if (count($merits) >= 150) {
+                break;
+            }
+            $merits[] = ['id' => (string) Str::uuid(), ...$entry];
         }
 
         return $merits;
     }
 
-    private static function academicMeritSuggestions(Vacancy $vacancy, array $formData): array
+    public static function academicMeritSuggestions(Vacancy $vacancy, array $formData): array
     {
-
         $criteria = self::criteria($vacancy);
         $mapping = [
             'doctor' => 'formacion:doctor',
@@ -207,6 +212,22 @@ class VacancyEvaluationWorkflow
         ];
 
         $merits = [];
+        if (! ($vacancy->screening_rules['academic_credentials'] ?? false)) {
+            $degree = $formData['degree'] ?? '';
+            $entries = [
+                'titulo' => ['titulo', $formData['professional_title'] ?? ''],
+                'grado' => [$degree, ['maestro' => 'Maestría declarada', 'doctor' => 'Doctorado declarado'][$degree] ?? ''],
+                'bachiller' => ['bachiller', ! empty($formData['bachelor_date']) ? 'Bachiller declarado · '.$formData['bachelor_date'] : ''],
+            ];
+            foreach ($entries as $key => [$kind, $description]) {
+                if ($description !== '' && isset($mapping[$kind], $criteria[$mapping[$kind]])) {
+                    $merits[$key] = ['criterion' => $mapping[$kind], 'quantity' => 1, 'description' => $description, 'reuse' => $key];
+                }
+            }
+
+            return $merits;
+        }
+
         foreach ($formData['credentials'] ?? [] as $credential) {
             $criterionKey = $mapping[$credential['kind'] ?? ''] ?? null;
             if (! $criterionKey || ! isset($criteria[$criterionKey]) || empty($credential['id'])) {
@@ -238,11 +259,15 @@ class VacancyEvaluationWorkflow
             $scores[$rubric['key']] = 0;
         }
         $exclusive = [];
+        $documents = $validated === null ? [] : $application->documents->keyBy('requirement_key')->all();
         foreach ($entries as $entry) {
             $criterion = $criteria[$entry['criterion']];
             $quantity = $validated === null ? $entry['quantity'] : ($validated[$entry['id']] ?? null);
             if (filter_var($quantity, FILTER_VALIDATE_INT) === false || $quantity < 0 || $quantity > $entry['quantity']) {
                 throw ValidationException::withMessages(['merits' => 'La cantidad acreditada debe estar entre cero y la cantidad declarada.']);
+            }
+            if ($validated !== null && $quantity > 0 && ! isset($documents[($entry['reuse'] ?? null) ?: 'merito_'.$entry['id']])) {
+                throw ValidationException::withMessages(['merits' => 'Solo puedes acreditar méritos que tengan un PDF adjunto.']);
             }
             $rubric = $criterion['rubric'];
             if (in_array($criterion['unit'], ['Grado más alto', 'Un solo título', 'Categoría más alta'], true)) {

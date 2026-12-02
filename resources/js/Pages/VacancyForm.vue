@@ -14,6 +14,7 @@ const props = defineProps({
     contractHours: Object,
     academicCatalog: Object,
     hasEvaluation: Boolean,
+    folderBScoreLimits: { type: Object, default: () => ({}) },
     usesLegacyScreeningScores: Boolean,
     curriculumRequirementKeys: { type: Array, default: () => [] },
     configuredRequirements: { type: Array, default: () => [] },
@@ -27,6 +28,9 @@ const callPath = computed(() =>
         : "/gestion/convocatorias",
 );
 const vacancyPath = computed(() => "/gestion/plazas/" + props.vacancy?.id);
+const evaluationPoints = new Intl.NumberFormat("es-PE", {
+    maximumFractionDigits: 3,
+});
 const newCourse = () => ({ code: "", name: "", ht: 0, hp: 0 });
 const form = useForm({
     ...(!props.call
@@ -1150,11 +1154,41 @@ function removeDocument() {
                         {{ step.number }}. {{ step.title }}
                     </h3>
                 </div>
-                <p v-if="step.syllabus" class="muted">
-                    Los datos del perfil aparecen aquí con su botón para
-                    adjuntar el sustento. Los méritos toman sus criterios de
-                    Aspectos externos cuando se guardan ambas rúbricas.
-                </p>
+                <div v-if="step.syllabus" class="grid gap-3 sm:grid-cols-2">
+                    <section
+                        v-for="stage in [
+                            { key: 'external', name: 'Aspectos externos' },
+                            { key: 'internal', name: 'Aspectos internos' },
+                        ]"
+                        :key="stage.key"
+                        class="entry-card"
+                    >
+                        <h4 class="font-semibold">{{ stage.name }}</h4>
+                        <p class="muted">
+                            {{
+                                stage.key === "external"
+                                    ? "Credenciales del perfil y otros méritos, cada uno con su PDF. El sistema suma lo acreditado por la comisión."
+                                    : "Configura los PDF de sílabo que se entregan con el expediente. Los jurados califican el sílabo, la clase modelo y la entrevista."
+                            }}
+                        </p>
+                        <p v-if="folderBScoreLimits[stage.key]">
+                            Mínimo
+                            {{
+                                evaluationPoints.format(
+                                    folderBScoreLimits[stage.key].minimum,
+                                )
+                            }}
+                            de
+                            {{
+                                evaluationPoints.format(
+                                    folderBScoreLimits[stage.key].maximum,
+                                )
+                            }}
+                            puntos
+                        </p>
+                        <p v-else>Rúbrica pendiente de guardar</p>
+                    </section>
+                </div>
                 <p v-else class="muted">
                     Define qué PDF debe adjuntar el postulante. Marca la
                     constancia de habilitación como obligatoria si la plaza la
@@ -1308,9 +1342,13 @@ function removeDocument() {
                     Al guardar el cambio de categoría se reiniciarán las
                     rúbricas para cargar los mínimos que corresponden.
                 </p>
-                <p v-else-if="form.isDirty || attachment.file">
-                    Guarda los cambios de la ficha o adjunta el PDF seleccionado
-                    antes de continuar.
+                <p
+                    v-else-if="
+                        form.isDirty || aptitude.isDirty || attachment.file
+                    "
+                >
+                    Guarda los cambios de la ficha y de los requisitos antes de
+                    abrir las rúbricas.
                 </p>
                 <p v-else>
                     Revisa los aspectos externos e internos de esta plaza.
@@ -1318,7 +1356,10 @@ function removeDocument() {
             </div>
             <Link
                 v-if="
-                    !form.isDirty && !attachment.file && !attachment.processing
+                    !form.isDirty &&
+                    !aptitude.isDirty &&
+                    !attachment.file &&
+                    !attachment.processing
                 "
                 :href="url(vacancyPath + '/aspectos-externos')"
                 class="btn btn-primary"
@@ -1328,7 +1369,10 @@ function removeDocument() {
             </Link>
             <Link
                 v-if="
-                    !form.isDirty && !attachment.file && !attachment.processing
+                    !form.isDirty &&
+                    !aptitude.isDirty &&
+                    !attachment.file &&
+                    !attachment.processing
                 "
                 :href="url(vacancyPath + '/aspectos-internos')"
                 class="btn btn-outline"

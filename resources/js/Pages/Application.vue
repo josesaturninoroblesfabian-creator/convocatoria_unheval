@@ -18,6 +18,7 @@ const props = defineProps({
     curriculumIndex: Array,
     profileCredentials: Array,
     meritCriteria: Object,
+    academicMeritSuggestions: { type: Array, default: () => [] },
     evaluationStatus: Object,
     appeals: Array,
     appealEligibility: Object,
@@ -166,42 +167,20 @@ const groupedMeritCriteria = computed(() => {
     return Array.from(groups.values());
 });
 const reusableDocuments = computed(() =>
-    [
-        ...groupedDocuments.value.curriculo,
-        ...groupedDocuments.value.administrativos,
-    ].filter((item) => item.key !== "bonificacion_discapacidad"),
+    groupedDocuments.value.curriculo.filter((item) => item.key !== "cv"),
 );
 const reusableMerits = computed(() => {
-    const data = props.application.form_data ?? {};
-    const degreeCriteria = {
-        doctor: "formacion:doctor",
-        maestro: "formacion:maestro",
-        bachiller: "formacion:bachiller",
-        titulo: "formacion:titulo",
-        segunda_especialidad: "formacion_servicio:especialidad",
-    };
     const usedKeys = new Set(merits.merits.map((entry) => entry.reuse));
-    return [
-        ...(data.credentials ?? []).map((item) => ({
-            criterion: degreeCriteria[item.kind],
-            description: item.name + " · " + item.institution,
-            reuse: "acad_" + item.id,
-            quantity: 1,
-        })),
-        ...(data.experience ?? []).map((item) => ({
-            criterion:
-                item.type === "docente"
-                    ? "experiencia_universitaria:docente"
-                    : "experiencia_extrauniversitaria:anio",
-            description: item.position + " · " + item.institution,
-            reuse: "exp_" + item.id,
-            quantity: null,
-        })),
-    ].filter(
-        (entry) =>
-            props.meritCriteria[entry.criterion] && !usedKeys.has(entry.reuse),
+    return props.academicMeritSuggestions.filter(
+        (entry) => !usedKeys.has(entry.reuse),
     );
 });
+const folderBSection = ref("external");
+const folderBSections = [
+    { key: "external", title: "Aspectos externos" },
+    { key: "internal", title: "Aspectos internos" },
+];
+const points = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 3 });
 watch(
     () => props.application.form_data?.merits,
     () => {
@@ -277,17 +256,23 @@ async function locateDocument(key) {
     const section = requirementsByKey.value[key]?.section;
     if (!section) return;
     navigate(sections[section].step);
+    if (sections[section].step === 3) {
+        folderBSection.value = section === "internos" ? "internal" : "external";
+    }
     await nextTick();
     document.getElementById(`sustento-${key}`)?.focus();
 }
-function addMerit() {
+async function addMerit(requirement = null) {
+    const id = screeningRecordId();
     merits.merits.push({
-        id: screeningRecordId(),
+        id,
         criterion: "",
-        description: "",
+        description: requirement?.label?.slice(0, 500) ?? "",
         quantity: 1,
-        reuse: null,
+        reuse: requirement?.key ?? null,
     });
+    await nextTick();
+    document.getElementById(`criterio-${id}`)?.focus();
 }
 function importMerits() {
     for (const entry of reusableMerits.value.slice(
@@ -300,6 +285,7 @@ function importMerits() {
 function saveMerits() {
     merits.put(url(path.value + "/meritos"), { preserveScroll: true });
 }
+const meritDocumentKey = (merit) => merit.reuse || "merito_" + merit.id;
 function selectFile(key, file) {
     if (processing.value) return;
     upload.requirement_key = key;
@@ -894,291 +880,409 @@ const finalStatus = {
                             Fólder B · Currículo documentado
                         </h2>
                     </div>
-                    <p
-                        v-if="
-                            !documentRequirements.some(
-                                (item) => sections[item.section]?.step === 3,
-                            ) && !groupedMeritCriteria.length
-                        "
-                    >
-                        Esta plaza no ha configurado sustentos adicionales para
-                        el currículo.
+                    <p v-if="evaluationStatus" class="muted">
+                        {{ label(application.vacancy.category) }} · Mínimos de
+                        la plaza:
+                        {{ points.format(evaluationStatus.externalMinimum) }}
+                        externos,
+                        {{ points.format(evaluationStatus.internalMinimum) }}
+                        internos y
+                        {{ points.format(evaluationStatus.totalMinimum) }} en
+                        total.
                     </p>
-                    <section
-                        v-if="groupedDocuments.curriculo.length"
-                        class="form-section"
+                    <div
+                        class="row wrap gap-2 mt-3"
+                        role="group"
+                        aria-label="Secciones del Fólder B"
                     >
-                        <h3>Sustentos del perfil declarado</h3>
-                        <p>
-                            Aquí aparecen los datos que guardaste en Datos y
-                            perfil. Adjunta un PDF de hasta 5 MB junto a cada
-                            registro. Puedes vincular ese mismo archivo a un
-                            mérito.
-                        </p>
                         <button
-                            v-if="editable && screening.enabled"
+                            v-for="section in folderBSections"
+                            :key="section.key"
                             type="button"
-                            class="text-link"
-                            @click="navigate(1)"
+                            :class="
+                                folderBSection === section.key
+                                    ? 'btn btn-primary'
+                                    : 'btn btn-outline'
+                            "
+                            :aria-pressed="folderBSection === section.key"
+                            :aria-controls="`folder-b-${section.key}`"
+                            @click="folderBSection = section.key"
                         >
-                            Corregir datos declarados
+                            {{ section.title }}
                         </button>
-                        <small
-                            v-if="
-                                editable &&
-                                groupedDocuments.curriculo.some(
-                                    (item) => documents[item.key],
-                                )
-                            "
-                            class="muted block"
-                        >
-                            Si corriges un dato sustentado, vuelve a adjuntar su
-                            PDF.
-                        </small>
-                        <ApplicationDocuments
-                            :requirements="groupedDocuments.curriculo"
-                            :documents="documents"
-                            :editable="editable"
-                            :upload-error="uploadError"
-                            :uploading="
-                                upload.processing ? upload.requirement_key : ''
-                            "
-                            @select-file="selectFile"
-                        />
-                    </section>
-                    <section
-                        v-if="groupedMeritCriteria.length"
-                        class="form-section"
+                    </div>
+                    <div
+                        id="folder-b-external"
+                        v-show="folderBSection === 'external'"
                     >
-                        <h3>Aspectos externos · Méritos</h3>
-                        <form v-if="editable" @submit.prevent="saveMerits">
-                            <p>
-                                Elige el criterio y guarda cada mérito en la
-                                lista. Si necesita un archivo propio, adjúntalo
-                                en el índice que aparece después de guardar.
-                            </p>
-                            <details class="entry-card">
-                                <summary>
-                                    Consultar rubros y puntajes de la plaza
-                                </summary>
-                                <details
-                                    v-for="group in groupedMeritCriteria"
-                                    :key="group.key"
-                                    class="mt-3"
-                                >
-                                    <summary>
-                                        {{ group.name }} · Máx.
-                                        {{ group.max }} puntos
-                                    </summary>
-                                    <ul class="mt-2 list-disc space-y-1 pl-5">
-                                        <li
-                                            v-for="criterion in group.items"
-                                            :key="criterion.key"
-                                        >
-                                            {{ criterion.name }} ·
-                                            {{ criterion.points }} puntos ({{
-                                                criterion.unit
-                                            }})
-                                        </li>
-                                    </ul>
-                                </details>
-                            </details>
-                            <Errors :errors="merits.errors" />
-                            <fieldset :disabled="processing">
-                                <div
-                                    v-for="(merit, index) in merits.merits"
-                                    :key="merit.id"
-                                    class="entry-card"
-                                >
-                                    <label
-                                        >Criterio del anexo
-                                        <select
-                                            v-model="merit.criterion"
-                                            required
-                                        >
-                                            <option value="" disabled>
-                                                Selecciona un criterio
-                                            </option>
-                                            <optgroup
-                                                v-for="group in groupedMeritCriteria"
-                                                :key="group.key"
-                                                :label="group.name"
-                                            >
-                                                <option
-                                                    v-for="criterion in group.items"
-                                                    :key="criterion.key"
-                                                    :value="criterion.key"
-                                                >
-                                                    {{ criterion.name }} ·
-                                                    {{ criterion.points }} pts
-                                                    ({{ criterion.unit }})
-                                                </option>
-                                            </optgroup>
-                                        </select>
-                                    </label>
-                                    <label
-                                        >Descripción del mérito<input
-                                            v-model="merit.description"
-                                            required
-                                            maxlength="500"
-                                    /></label>
-                                    <div class="form-grid">
-                                        <label
-                                            >Cantidad<input
-                                                v-model.number="merit.quantity"
-                                                type="number"
-                                                min="1"
-                                                max="1000"
-                                                required
-                                        /></label>
-                                        <label
-                                            >Sustento
-                                            <select v-model="merit.reuse">
-                                                <option :value="null">
-                                                    Adjuntar PDF propio
-                                                </option>
-                                                <option
-                                                    v-for="item in reusableDocuments"
-                                                    :key="item.key"
-                                                    :value="item.key"
-                                                >
-                                                    Reutilizar {{ item.label }}
-                                                </option>
-                                            </select>
-                                        </label>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        class="text-link"
-                                        @click="merits.merits.splice(index, 1)"
-                                    >
-                                        Quitar mérito
-                                    </button>
-                                </div>
-                                <div class="flex flex-wrap gap-2">
-                                    <button
-                                        v-if="merits.merits.length < 150"
-                                        type="button"
-                                        class="btn btn-outline"
-                                        @click="addMerit"
-                                    >
-                                        Añadir mérito
-                                    </button>
-                                    <button
-                                        v-if="
-                                            reusableMerits.length &&
-                                            merits.merits.length < 150
-                                        "
-                                        type="button"
-                                        class="btn btn-outline"
-                                        @click="importMerits"
-                                    >
-                                        Traer formación y experiencia del perfil
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        class="btn btn-primary"
-                                        :disabled="!merits.isDirty"
-                                    >
-                                        Guardar méritos
-                                    </button>
-                                </div>
-                            </fieldset>
-                        </form>
-                        <p class="notice">
-                            Puntaje preliminar de los méritos guardados
-                            <strong
-                                >{{
-                                    Number(
-                                        application.declared_score ?? 0,
-                                    ).toFixed(2)
-                                }}
-                                / {{ evaluationStatus.externalMaximum }}</strong
-                            >. La comisión verifica los sustentos y determina el
-                            puntaje.
+                        <p
+                            v-if="
+                                !groupedDocuments.curriculo.length &&
+                                !groupedMeritCriteria.length
+                            "
+                            class="mt-3"
+                        >
+                            Esta plaza aún no tiene sustentos del perfil ni
+                            criterios de méritos.
                         </p>
-                        <template v-if="curriculumIndex.length">
-                            <h4>Índice del CV</h4>
-                            <div
-                                v-for="entry in curriculumIndex"
-                                :key="entry.id"
-                                class="entry-card"
+                        <section
+                            v-if="groupedDocuments.curriculo.length"
+                            class="form-section"
+                        >
+                            <h3>Credenciales y sustentos del perfil</h3>
+                            <p>
+                                Aquí aparecen los datos que guardaste en Datos y
+                                perfil. Adjunta un PDF de hasta 5 MB junto a
+                                cada registro. Puedes vincular ese mismo archivo
+                                a un mérito.
+                            </p>
+                            <button
+                                v-if="editable && screening.enabled"
+                                type="button"
+                                class="text-link"
+                                @click="navigate(1)"
                             >
-                                <small
-                                    >{{ entry.rubric }} ·
-                                    {{ entry.criterion }}</small
-                                >
-                                <p>
-                                    <b>{{ entry.description }}</b> · Cantidad
-                                    {{ entry.quantity }}
-                                </p>
-                                <ApplicationDocuments
-                                    v-if="
-                                        groupedDocuments.meritos.some(
-                                            (item) =>
-                                                item.key === entry.document_key,
-                                        )
-                                    "
-                                    :requirements="
-                                        groupedDocuments.meritos.filter(
-                                            (item) =>
-                                                item.key === entry.document_key,
-                                        )
-                                    "
-                                    :documents="documents"
-                                    :editable="editable && !merits.isDirty"
-                                    :upload-error="uploadError"
-                                    :uploading="
-                                        upload.processing
-                                            ? upload.requirement_key
-                                            : ''
-                                    "
-                                    @select-file="selectFile"
-                                />
-                                <a
-                                    v-else-if="documents[entry.document_key]"
-                                    :href="
-                                        url(
-                                            '/documentos/' +
-                                                documents[entry.document_key]
-                                                    .id,
-                                        )
-                                    "
-                                    target="_blank"
-                                    rel="noopener"
-                                    class="text-link break-all"
-                                >
-                                    {{ documents[entry.document_key].name }}
-                                    <Icon name="ExternalLink" :size="13" />
-                                </a>
-                                <div v-else class="muted">
-                                    Sustento vinculado pendiente.
+                                Corregir datos declarados
+                            </button>
+                            <small
+                                v-if="
+                                    editable &&
+                                    groupedDocuments.curriculo.some(
+                                        (item) => documents[item.key],
+                                    )
+                                "
+                                class="muted block"
+                            >
+                                Si corriges un dato sustentado, vuelve a
+                                adjuntar su PDF.
+                            </small>
+                            <ApplicationDocuments
+                                :requirements="groupedDocuments.curriculo"
+                                :documents="documents"
+                                :editable="editable"
+                                :upload-error="uploadError"
+                                :uploading="
+                                    upload.processing
+                                        ? upload.requirement_key
+                                        : ''
+                                "
+                                @select-file="selectFile"
+                            >
+                                <template #actions="{ requirement }">
                                     <button
                                         v-if="
                                             editable &&
-                                            requirementsByKey[
-                                                entry.document_key
-                                            ]
+                                            groupedMeritCriteria.length &&
+                                            requirement.key !== 'cv' &&
+                                            merits.merits.length < 150
                                         "
                                         type="button"
-                                        class="text-link"
-                                        @click="
-                                            locateDocument(entry.document_key)
-                                        "
+                                        class="text-link mt-1"
+                                        :disabled="processing"
+                                        @click="addMerit(requirement)"
                                     >
-                                        Ir al documento para adjuntar el PDF
+                                        Usar como sustento de un mérito
                                     </button>
+                                </template>
+                            </ApplicationDocuments>
+                        </section>
+                        <section
+                            v-if="groupedMeritCriteria.length"
+                            class="form-section"
+                        >
+                            <h3>Méritos por rubro</h3>
+                            <form v-if="editable" @submit.prevent="saveMerits">
+                                <p>
+                                    Elige el criterio y guarda los méritos para
+                                    adjuntar el PDF correspondiente en cada
+                                    ficha.
+                                </p>
+                                <details class="entry-card">
+                                    <summary>
+                                        Consultar rubros y puntajes de la plaza
+                                    </summary>
+                                    <details
+                                        v-for="group in groupedMeritCriteria"
+                                        :key="group.key"
+                                        class="mt-3"
+                                    >
+                                        <summary>
+                                            {{ group.name }} · Máx.
+                                            {{ group.max }} puntos
+                                        </summary>
+                                        <ul
+                                            class="mt-2 list-disc space-y-1 pl-5"
+                                        >
+                                            <li
+                                                v-for="criterion in group.items"
+                                                :key="criterion.key"
+                                            >
+                                                {{ criterion.name }} ·
+                                                {{ criterion.points }} puntos
+                                                ({{ criterion.unit }})
+                                            </li>
+                                        </ul>
+                                    </details>
+                                </details>
+                                <Errors :errors="merits.errors" />
+                                <fieldset :disabled="processing">
+                                    <div
+                                        v-for="(merit, index) in merits.merits"
+                                        :key="merit.id"
+                                        class="entry-card"
+                                    >
+                                        <label
+                                            >Criterio del anexo
+                                            <select
+                                                :id="`criterio-${merit.id}`"
+                                                v-model="merit.criterion"
+                                                required
+                                            >
+                                                <option value="" disabled>
+                                                    Selecciona un criterio
+                                                </option>
+                                                <optgroup
+                                                    v-for="group in groupedMeritCriteria"
+                                                    :key="group.key"
+                                                    :label="group.name"
+                                                >
+                                                    <option
+                                                        v-for="criterion in group.items"
+                                                        :key="criterion.key"
+                                                        :value="criterion.key"
+                                                    >
+                                                        {{ criterion.name }} ·
+                                                        {{ criterion.points }}
+                                                        pts ({{
+                                                            criterion.unit
+                                                        }})
+                                                    </option>
+                                                </optgroup>
+                                            </select>
+                                        </label>
+                                        <label
+                                            >Descripción del mérito<input
+                                                v-model="merit.description"
+                                                required
+                                                maxlength="500"
+                                        /></label>
+                                        <div class="form-grid">
+                                            <label
+                                                >Cantidad
+                                                <small
+                                                    v-if="
+                                                        meritCriteria[
+                                                            merit.criterion
+                                                        ]
+                                                    "
+                                                    >{{
+                                                        meritCriteria[
+                                                            merit.criterion
+                                                        ].unit
+                                                    }}</small
+                                                >
+                                                <input
+                                                    v-model.number="
+                                                        merit.quantity
+                                                    "
+                                                    type="number"
+                                                    min="1"
+                                                    max="1000"
+                                                    required
+                                            /></label>
+                                            <label
+                                                >Sustento
+                                                <select v-model="merit.reuse">
+                                                    <option :value="null">
+                                                        Adjuntar PDF propio
+                                                    </option>
+                                                    <option
+                                                        v-if="
+                                                            (merit.reuse &&
+                                                                requirementsByKey[
+                                                                    merit.reuse
+                                                                ]?.section !==
+                                                                    'curriculo') ||
+                                                            merit.reuse === 'cv'
+                                                        "
+                                                        :value="merit.reuse"
+                                                    >
+                                                        Vínculo previo ·
+                                                        {{
+                                                            requirementsByKey[
+                                                                merit.reuse
+                                                            ]?.label ??
+                                                            merit.reuse
+                                                        }}
+                                                    </option>
+                                                    <option
+                                                        v-for="item in reusableDocuments"
+                                                        :key="item.key"
+                                                        :value="item.key"
+                                                    >
+                                                        Reutilizar
+                                                        {{ item.label }}
+                                                    </option>
+                                                </select>
+                                            </label>
+                                        </div>
+                                        <div v-if="merit.reuse" class="mt-2">
+                                            <button
+                                                v-if="
+                                                    requirementsByKey[
+                                                        merit.reuse
+                                                    ]
+                                                "
+                                                type="button"
+                                                class="text-link"
+                                                @click="
+                                                    locateDocument(merit.reuse)
+                                                "
+                                            >
+                                                {{
+                                                    documents[merit.reuse]
+                                                        ? "Ir al sustento vinculado"
+                                                        : "Ir a adjuntar el sustento vinculado"
+                                                }}
+                                            </button>
+                                        </div>
+                                        <ApplicationDocuments
+                                            v-else-if="
+                                                requirementsByKey[
+                                                    meritDocumentKey(merit)
+                                                ]
+                                            "
+                                            :requirements="[
+                                                requirementsByKey[
+                                                    meritDocumentKey(merit)
+                                                ],
+                                            ]"
+                                            :documents="documents"
+                                            :editable="!merits.isDirty"
+                                            :upload-error="uploadError"
+                                            :uploading="
+                                                upload.processing
+                                                    ? upload.requirement_key
+                                                    : ''
+                                            "
+                                            @select-file="selectFile"
+                                        />
+                                        <p v-else class="muted mt-2">
+                                            Guarda el mérito para habilitar su
+                                            carga de PDF.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            class="text-link"
+                                            @click="
+                                                merits.merits.splice(index, 1)
+                                            "
+                                        >
+                                            Quitar mérito
+                                        </button>
+                                    </div>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button
+                                            v-if="merits.merits.length < 150"
+                                            type="button"
+                                            class="btn btn-outline"
+                                            @click="addMerit()"
+                                        >
+                                            Añadir mérito
+                                        </button>
+                                        <button
+                                            v-if="
+                                                reusableMerits.length &&
+                                                merits.merits.length < 150
+                                            "
+                                            type="button"
+                                            class="btn btn-outline"
+                                            @click="importMerits"
+                                        >
+                                            Traer credenciales del perfil
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            class="btn btn-primary"
+                                            :disabled="!merits.isDirty"
+                                        >
+                                            Guardar méritos
+                                        </button>
+                                    </div>
+                                </fieldset>
+                            </form>
+                            <p class="notice">
+                                Puntaje preliminar de los méritos guardados
+                                <strong
+                                    >{{
+                                        Number(
+                                            application.declared_score ?? 0,
+                                        ).toFixed(2)
+                                    }}
+                                    /
+                                    {{
+                                        evaluationStatus.externalMaximum
+                                    }}</strong
+                                >. La comisión verifica los sustentos y
+                                determina el puntaje.
+                            </p>
+                            <template
+                                v-if="!editable && curriculumIndex.length"
+                            >
+                                <h4>Índice del CV</h4>
+                                <div
+                                    v-for="entry in curriculumIndex"
+                                    :key="entry.id"
+                                    class="entry-card"
+                                >
+                                    <small
+                                        >{{ entry.rubric }} ·
+                                        {{ entry.criterion }}</small
+                                    >
+                                    <p>
+                                        <b>{{ entry.description }}</b> ·
+                                        Cantidad
+                                        {{ entry.quantity }}
+                                    </p>
+                                    <a
+                                        v-if="documents[entry.document_key]"
+                                        :href="
+                                            url(
+                                                '/documentos/' +
+                                                    documents[
+                                                        entry.document_key
+                                                    ].id,
+                                            )
+                                        "
+                                        target="_blank"
+                                        rel="noopener"
+                                        class="text-link break-all"
+                                    >
+                                        {{ documents[entry.document_key].name }}
+                                        <Icon name="ExternalLink" :size="13" />
+                                    </a>
+                                    <p v-else class="muted">Sin PDF adjunto.</p>
                                 </div>
-                            </div>
-                        </template>
-                    </section>
+                            </template>
+                        </section>
+                    </div>
                     <section
+                        id="folder-b-internal"
+                        v-show="folderBSection === 'internal'"
                         class="form-section"
-                        v-if="
-                            groupedDocuments.internos.length || evaluationStatus
-                        "
                     >
-                        <h3>Aspectos internos · Sílabos</h3>
+                        <h3>Sílabos solicitados</h3>
+                        <p v-if="evaluationStatus" class="muted">
+                            Mínimo
+                            {{
+                                points.format(evaluationStatus.internalMinimum)
+                            }}
+                            de
+                            {{
+                                points.format(evaluationStatus.internalMaximum)
+                            }}
+                            puntos en la etapa interna.
+                        </p>
                         <p v-if="groupedDocuments.internos.length">
                             Adjunta los sílabos solicitados. La clase modelo y
                             la entrevista se realizan según la programación de
@@ -1199,6 +1303,20 @@ const finalStatus = {
                             "
                             @select-file="selectFile"
                         />
+                        <div v-if="evaluationStatus" class="notice mt-4">
+                            <strong>Clase modelo y entrevista</strong>
+                            <p>
+                                Consulta el cronograma de la plaza. La comisión
+                                califica estas actividades después de que se
+                                publiquen los resultados externos y alcances el
+                                mínimo de esa etapa.
+                            </p>
+                            <Link
+                                :href="url('/plazas/' + application.vacancy.id)"
+                                class="text-link"
+                                >Ver ficha y cronograma de la plaza</Link
+                            >
+                        </div>
                     </section>
                     <div class="row between wrap form-section">
                         <button

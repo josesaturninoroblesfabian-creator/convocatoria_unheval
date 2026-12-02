@@ -58,6 +58,10 @@ class VacancyApplicationWorkflowTest extends TestCase
 
         $this->actingAs($applicant)->post(route('applications.store', $vacancy))->assertRedirect();
         $application = Application::sole();
+        $this->get(route('applications.show', $application))->assertInertia(fn (Assert $page) => $page
+            ->where('evaluationStatus.externalMinimum', 18)
+            ->where('evaluationStatus.internalMinimum', 26)
+            ->where('evaluationStatus.totalMinimum', 44));
         $this->get(route('vacancies.show', $vacancy))->assertInertia(fn (Assert $page) => $page
             ->where('ownApplication.id', $application->id)
             ->where('rubricSummary.external.minimum', 18)
@@ -86,7 +90,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         $this->assertSame('18.000', $application->fresh()->declared_score);
         $this->assertSame($submission['statement'], $application->fresh()->statement);
         $this->get(route('applications.curriculum', $application))->assertOk()
-            ->assertSeeInOrder(['Formación profesional', 'titulo.pdf', 'Publicaciones']);
+            ->assertSeeInOrder(['Formación profesional', 'titulo.pdf', 'Publicaciones', 'Aspectos internos', 'silabo_interno_curso_1.pdf']);
         $this->get(route('applications.receipt', $application))->assertOk()
             ->assertSeeInOrder(['Fólder A', 'dj_nepotismo.pdf', 'Fólder B', 'silabo_interno_curso_1.pdf']);
         $this->actingAs(User::factory()->create())->get(route('applications.curriculum', $application))->assertNotFound();
@@ -132,6 +136,12 @@ class VacancyApplicationWorkflowTest extends TestCase
         $this->actingAs($manager)->post($publication, ['phase' => 'aptitude'])->assertSessionHas('success');
         $this->actingAs($jurors[0]);
         $this->post($evaluation, [...$proposal, 'merits' => []])->assertSessionHasErrors('merits');
+        $doctorateDocument = $application->documents()->where('requirement_key', 'merito_'.$merits[1]['id'])->sole();
+        $doctorateDocument->update(['requirement_key' => 'archivo_sin_vinculo']);
+        $this->post($evaluation, $proposal)
+            ->assertSessionHasErrors(['merits' => 'Solo puedes acreditar méritos que tengan un PDF adjunto.']);
+        $this->assertNull($application->fresh()->external_evaluation);
+        $doctorateDocument->update(['requirement_key' => 'merito_'.$merits[1]['id']]);
         $this->post($evaluation, $proposal)->assertSessionHas('success');
         foreach ($jurors->skip(1) as $juror) {
             $this->actingAs($juror)->post($evaluation, [
@@ -406,13 +416,13 @@ class VacancyApplicationWorkflowTest extends TestCase
         $magisterApp = Application::where('user_id', $magisterApplicant->id)->sole();
         $this->put(route('applications.update', $magisterApp), ['statement' => 'Postulante con Maestría', 'consent' => true]);
         $magisterMerits = [
-            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:titulo', 'description' => 'Título', 'quantity' => 1, 'reuse' => 'solicitud'],
-            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:maestro', 'description' => 'Maestría', 'quantity' => 1, 'reuse' => 'solicitud'],
-            ['id' => (string) Str::uuid(), 'criterion' => 'formacion_servicio:especialidad', 'description' => 'Segunda especialidad', 'quantity' => 1, 'reuse' => 'solicitud'],
-            ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_indizado', 'description' => '4 artículos indizados', 'quantity' => 4, 'reuse' => 'solicitud'],
+            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:titulo', 'description' => 'Título', 'quantity' => 1],
+            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:maestro', 'description' => 'Maestría', 'quantity' => 1],
+            ['id' => (string) Str::uuid(), 'criterion' => 'formacion_servicio:especialidad', 'description' => 'Segunda especialidad', 'quantity' => 1],
+            ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_indizado', 'description' => '4 artículos indizados', 'quantity' => 4],
         ];
         $this->put(route('applications.merits', $magisterApp), ['merits' => $magisterMerits])->assertSessionHas('success');
-        foreach (['solicitud', 'silabo_interno'] as $key) {
+        foreach (['solicitud', 'silabo_interno', ...array_map(fn (array $entry): string => 'merito_'.$entry['id'], $magisterMerits)] as $key) {
             $this->post(route('applications.upload', $magisterApp), [
                 'requirement_key' => $key,
                 'file' => new UploadedFile(database_path('fixtures/sustento-demo.pdf'), 'sustento.pdf', 'application/pdf', null, true),
@@ -425,13 +435,13 @@ class VacancyApplicationWorkflowTest extends TestCase
         $doctorApp = Application::where('user_id', $doctorApplicant->id)->sole();
         $this->put(route('applications.update', $doctorApp), ['statement' => 'Postulante con Doctorado', 'consent' => true]);
         $doctorMerits = [
-            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:titulo', 'description' => 'Título', 'quantity' => 1, 'reuse' => 'solicitud'],
-            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:doctor', 'description' => 'Doctorado', 'quantity' => 1, 'reuse' => 'solicitud'],
-            ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_indizado', 'description' => '3 artículos indizados', 'quantity' => 3, 'reuse' => 'solicitud'],
-            ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_issn', 'description' => '1 artículo con ISSN', 'quantity' => 1, 'reuse' => 'solicitud'],
+            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:titulo', 'description' => 'Título', 'quantity' => 1],
+            ['id' => (string) Str::uuid(), 'criterion' => 'formacion:doctor', 'description' => 'Doctorado', 'quantity' => 1],
+            ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_indizado', 'description' => '3 artículos indizados', 'quantity' => 3],
+            ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_issn', 'description' => '1 artículo con ISSN', 'quantity' => 1],
         ];
         $this->put(route('applications.merits', $doctorApp), ['merits' => $doctorMerits])->assertSessionHas('success');
-        foreach (['solicitud', 'silabo_interno'] as $key) {
+        foreach (['solicitud', 'silabo_interno', ...array_map(fn (array $entry): string => 'merito_'.$entry['id'], $doctorMerits)] as $key) {
             $this->post(route('applications.upload', $doctorApp), [
                 'requirement_key' => $key,
                 'file' => new UploadedFile(database_path('fixtures/sustento-demo.pdf'), 'sustento.pdf', 'application/pdf', null, true),

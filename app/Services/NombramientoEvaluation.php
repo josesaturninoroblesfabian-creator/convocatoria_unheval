@@ -176,7 +176,9 @@ class NombramientoEvaluation
             }
         }
 
-        return ($application->form_data['degree'] ?? null) === 'doctor';
+        return ($application->form_data['degree'] ?? null) === 'doctor'
+            && (! VacancyEvaluationWorkflow::configured($application->vacancy)
+                || $application->documents()->where('requirement_key', 'grado')->where('review_status', 'CUMPLE')->exists());
     }
 
     private function scoreInternalItems(array $submitted, array $criteria): array

@@ -307,6 +307,10 @@ class VacancyManagementController extends Controller
             'configuredRequirements' => $vacancy ? ApplicantScreening::configuredRequirements($vacancy) : [],
             'folderAGuide' => $call?->modality === 'NOMBRAMIENTO' ? config('recruitment.appointment_folder_a') : [],
             'hasEvaluation' => $hasEvaluation,
+            'folderBScoreLimits' => $vacancy ? array_map(
+                fn (array $rubric): array => array_intersect_key($rubric, ['minimum' => true, 'maximum' => true]),
+                array_filter(['external' => $vacancy->external_evaluation, 'internal' => $vacancy->internal_evaluation]),
+            ) : [],
             'usesLegacyScreeningScores' => ! $hasEvaluation && ! $call?->evaluation_template && (bool) $call?->rubric,
             'curriculumRequirementKeys' => $vacancy
                 ? array_column(ApplicantScreening::groupVacancyRequirements($vacancy)['curriculo'] ?? [], 'key')
