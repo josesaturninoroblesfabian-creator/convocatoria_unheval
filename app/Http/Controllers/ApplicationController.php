@@ -188,11 +188,6 @@ class ApplicationController extends Controller
             if (! isset($requirements[$key])) {
                 throw ValidationException::withMessages(['requirement_key' => 'El requisito cambió. Actualiza la página antes de adjuntar el documento.']);
             }
-            if ($key !== ApplicantScreening::LICENSE_DOCUMENT_KEY
-                && ($requirements[ApplicantScreening::LICENSE_DOCUMENT_KEY]['section'] ?? null) === 'perfil'
-                && ! $locked->documents()->where('requirement_key', ApplicantScreening::LICENSE_DOCUMENT_KEY)->exists()) {
-                throw ValidationException::withMessages(['application' => 'Adjunta tu constancia de habilitación en Datos y perfil antes de continuar.']);
-            }
             $old = $locked->documents()->where('requirement_key', $key)->first();
             $path = $file->store('expedientes/'.$locked->id, 'local');
             if (! $path) {
@@ -313,7 +308,6 @@ class ApplicationController extends Controller
         $application->load('vacancy', 'recruitmentCall', 'documents');
         $requirements = array_column($screening->documents($application), null, 'key');
         $positions = array_flip(collect($requirements)->sortBy(fn (array $requirement): int => match ($requirement['section']) {
-            'perfil' => -1,
             'administrativos' => 0,
             'curriculo' => 1,
             'meritos' => 2,

@@ -26,17 +26,7 @@ class ApplicantScreening
     public static function declaredFields(array $rules): array
     {
         $fields = array_column($rules['fields'] ?? [], null, 'key');
-        if ($rules['require_professional_license'] ?? false) {
-            $fields['colegiatura'] = [
-                'key' => 'colegiatura',
-                'label' => 'Habilitación profesional vigente declarada',
-                'type' => 'select',
-                'options' => ['Sí, habilitado'],
-                'expected_value' => 'Sí, habilitado',
-                'required' => true,
-                'requires_document' => true,
-            ];
-        }
+        unset($fields['colegiatura']);
         if (! empty($rules['specialty_requirement'])) {
             $fields['especialidad'] = [
                 'key' => 'especialidad',
@@ -53,7 +43,17 @@ class ApplicantScreening
     public function assess(Application $application): array
     {
         if ($application->submitted_at && $application->screening_snapshot) {
-            return $application->screening_snapshot;
+            $snapshot = $application->screening_snapshot;
+            $rules = $snapshot['rules'] ?? [];
+            $legacyField = collect($rules['fields'] ?? [])->firstWhere('key', 'colegiatura');
+            $licenseLabel = ($rules['require_professional_license'] ?? false)
+                ? 'Habilitación profesional vigente declarada · Requerido: Sí, habilitado'
+                : ($legacyField ? $this->fieldCheckLabel($legacyField) : null);
+            if ($licenseLabel !== null) {
+                $snapshot['checks'] = array_values(array_filter($snapshot['checks'], fn (array $check): bool => $check['label'] !== $licenseLabel));
+            }
+
+            return $snapshot;
         }
         $rules = $application->vacancy->screening_rules;
         if (! ($rules['enabled'] ?? false)) {
@@ -158,7 +158,7 @@ class ApplicantScreening
             if ($present && ($field['expected_value'] ?? '') !== '') {
                 $passed = (string) $value === (string) $field['expected_value'];
             }
-            $checks[] = ['label' => $field['label'].(($field['expected_value'] ?? '') !== '' ? ' · Requerido: '.$field['expected_value'] : ''), 'passed' => $passed];
+            $checks[] = ['label' => $this->fieldCheckLabel($field), 'passed' => $passed];
         }
         $years = 0;
         while ($years < 100 && (int) $endReference->subYearsNoOverflow($years + 1)->diffInDays($endReference) <= $days) {
@@ -169,6 +169,11 @@ class ApplicantScreening
         $issues = array_values(array_map(fn ($check) => $check['label'], array_filter($checks, fn ($check) => ! $check['passed'])));
 
         return ['enabled' => true, 'eligible' => ! $issues, 'checks' => $checks, 'issues' => $issues, 'cutoff' => $cutoff->toDateString(), 'experience_days' => $days, 'required_days' => $requiredDays, 'complete_years' => $years, 'training_hours' => $trainingHours, 'academic_points' => $academic, 'experience_points' => $experience, 'training_points' => $training, 'total' => round($academic + $experience + $training, 3), 'rules' => $rules];
+    }
+
+    private function fieldCheckLabel(array $field): string
+    {
+        return $field['label'].(($field['expected_value'] ?? '') !== '' ? ' · Requerido: '.$field['expected_value'] : '');
     }
 
     private function formation(array $credentials, array $rules, CarbonImmutable $cutoff): array
@@ -217,7 +222,7 @@ class ApplicantScreening
 
     public function documents(Application $application): array
     {
-        $requirements = $application->vacancy->requirements;
+        $requirements = self::configuredRequirements($application->vacancy);
         $byVacancy = VacancyEvaluationWorkflow::configured($application->vacancy);
         if ($byVacancy) {
             $requirements = array_map(fn (array $requirement): array => self::isSyllabus($requirement['key'])
@@ -226,10 +231,6 @@ class ApplicantScreening
         $rules = $application->vacancy->screening_rules;
         if ($rules['enabled'] ?? false) {
             $data = $application->form_data ?? [];
-            $licenseInProfile = $rules['require_professional_license'] ?? false;
-            if ($licenseInProfile) {
-                $requirements = array_values(array_filter($requirements, fn (array $item): bool => ! in_array($item['key'], ['habilitacion', self::LICENSE_DOCUMENT_KEY], true)));
-            }
             if ($application->vacancy->screening_rules['academic_credentials'] ?? false) {
                 $requirements = array_values(array_filter($requirements, fn ($item) => ! in_array($item['key'], ['titulo', 'grado', 'bachiller'], true)));
                 foreach ($data['credentials'] ?? [] as $credential) {
@@ -287,9 +288,7 @@ class ApplicantScreening
             }
             foreach (self::declaredFields($rules) as $field) {
                 $answer = $data['answers'][$field['key']] ?? '';
-                if ($licenseInProfile && $field['key'] === 'colegiatura') {
-                    $requirements[] = ['key' => self::LICENSE_DOCUMENT_KEY, 'label' => 'Constancia de habilitación profesional vigente', 'required' => true, 'section' => 'perfil'];
-                } elseif (($field['requires_document'] ?? false) && $answer !== '') {
+                if (($field['requires_document'] ?? false) && $answer !== '') {
                     $requirements[] = ['key' => 'campo_'.$field['key'], 'label' => $field['label'], 'detail' => (string) $answer, 'required' => true];
                 }
             }
@@ -302,10 +301,18 @@ class ApplicantScreening
             }
         }
 
-        return array_map(fn (array $requirement): array => [
-            ...$requirement,
-            'section' => $requirement['section'] ?? self::documentSection($requirement['key']),
-        ], $requirements);
+        $guide = $application->recruitmentCall->modality === 'NOMBRAMIENTO'
+            ? array_column(config('recruitment.appointment_folder_a'), null, 'key') : [];
+
+        return array_map(function (array $requirement) use ($guide): array {
+            $key = $requirement['key'] === self::LICENSE_DOCUMENT_KEY ? 'habilitacion' : $requirement['key'];
+
+            return [
+                ...$requirement,
+                'detail' => $requirement['detail'] ?? $guide[$key]['detail'] ?? null,
+                'section' => self::documentSection($requirement['key']),
+            ];
+        }, $requirements);
     }
 
     public static function isSyllabus(string $key): bool
@@ -330,7 +337,7 @@ class ApplicantScreening
             }
         }
         foreach ($previous['answers'] ?? [] as $key => $value) {
-            if ($value != ($current['answers'][$key] ?? null)) {
+            if ($key !== 'colegiatura' && $value != ($current['answers'][$key] ?? null)) {
                 $changed[] = 'campo_'.$key;
             }
         }
@@ -351,7 +358,25 @@ class ApplicantScreening
 
     public static function groupVacancyRequirements(Vacancy $vacancy): array
     {
-        return collect($vacancy->requirements)->groupBy(fn (array $requirement): string => self::documentSection($requirement['key']))->toArray();
+        return collect(self::configuredRequirements($vacancy))->groupBy(fn (array $requirement): string => self::documentSection($requirement['key']))->toArray();
+    }
+
+    public static function configuredRequirements(Vacancy $vacancy): array
+    {
+        $requirements = array_column($vacancy->requirements, null, 'key');
+        $rules = $vacancy->screening_rules ?? [];
+        $legacyField = collect($rules['fields'] ?? [])->firstWhere('key', 'colegiatura');
+        if (($rules['enabled'] ?? false) && ($rules['require_professional_license'] ?? false)) {
+            unset($requirements['habilitacion']);
+            $requirements[self::LICENSE_DOCUMENT_KEY] ??= ['key' => self::LICENSE_DOCUMENT_KEY, 'label' => 'Constancia de habilitación profesional vigente', 'required' => true];
+            $requirements[self::LICENSE_DOCUMENT_KEY]['required'] = true;
+        } elseif (($rules['enabled'] ?? false) && ($legacyField['requires_document'] ?? false)) {
+            $key = isset($requirements['habilitacion']) ? 'habilitacion' : self::LICENSE_DOCUMENT_KEY;
+            $requirements[$key] ??= ['key' => $key, 'label' => 'Constancia de habilitación profesional vigente', 'required' => false];
+            $requirements[$key]['required'] = $requirements[$key]['required'] || $legacyField['required'];
+        }
+
+        return array_values($requirements);
     }
 
     public function degreeLabel(string $degree): string

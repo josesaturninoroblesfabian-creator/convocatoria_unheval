@@ -31,7 +31,7 @@
                 <tr>
                     <td>
                         @if ($requirement)
-                            <strong>{{ match ($requirement['section']) { 'perfil' => 'Datos y perfil', 'administrativos' => 'Fólder A', default => 'Fólder B' } }}</strong>
+                            <strong>{{ $requirement['section'] === 'administrativos' ? 'Fólder A' : 'Fólder B' }}</strong>
                             <br>{{ $requirement['label'] }}
                         @else
                             Documento del expediente

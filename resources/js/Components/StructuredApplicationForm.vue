@@ -15,8 +15,6 @@ const props = defineProps({
     application: Object,
     report: Object,
     editable: Boolean,
-    profileEvidencePending: Boolean,
-    canUploadProfileEvidence: Boolean,
     profileCredentials: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["continue", "dirty"]);
@@ -24,13 +22,10 @@ const initial = props.application.form_data || {};
 const usesCredentials = computed(
     () => !!props.report?.rules?.academic_credentials,
 );
-const licenseRequired = computed(() =>
-    Boolean(props.report.rules.require_professional_license),
-);
 const specificFields = computed(() =>
     (props.report.rules.fields ?? []).filter(
         (field) =>
-            !(licenseRequired.value && field.key === "colegiatura") &&
+            field.key !== "colegiatura" &&
             !(
                 props.report.rules.specialty_requirement &&
                 field.key === "especialidad"
@@ -47,7 +42,11 @@ const form = useForm({
           }),
     experience: initial.experience || [],
     training: initial.training || [],
-    answers: initial.answers || {},
+    answers: Object.fromEntries(
+        Object.entries(initial.answers ?? {}).filter(
+            ([key]) => key !== "colegiatura",
+        ),
+    ),
 });
 const showExperience = computed(
     () =>
@@ -181,9 +180,6 @@ function example(years, topDegree = "maestro") {
     }
     if (props.report.rules.specialty_requirement) {
         form.answers.especialidad = "Especialidad de ejemplo";
-    }
-    if (licenseRequired.value) {
-        form.answers.colegiatura = "Sí, habilitado";
     }
 }
 </script>
@@ -468,53 +464,8 @@ function example(years, topDegree = "maestro") {
                             :maxlength="f.type === 'text' ? 1000 : undefined"
                     /></label>
                 </div>
-                <section v-if="licenseRequired" class="form-section">
-                    <h3>Colegiatura y habilitación profesional</h3>
-                    <label class="check-label">
-                        <input
-                            type="checkbox"
-                            v-model="form.answers.colegiatura"
-                            true-value="Sí, habilitado"
-                            false-value=""
-                        />
-                        Confirmo que mi colegiatura está habilitada y vigente
-                    </label>
-                    <p v-if="editable" class="muted mt-2">
-                        <template v-if="!canUploadProfileEvidence"
-                            >Guarda la declaración y comprueba los mínimos para
-                            habilitar la carga del PDF.</template
-                        >
-                        <template v-else-if="profileEvidencePending"
-                            >Adjunta la constancia en PDF para continuar al
-                            Fólder A.</template
-                        >
-                        El jurado verificará su vigencia.
-                    </p>
-                    <slot name="license-document" />
-                </section>
             </fieldset>
-            <div
-                v-if="editable && licenseRequired"
-                class="row wrap form-section"
-            >
-                <button
-                    v-if="!canUploadProfileEvidence"
-                    type="submit"
-                    class="btn btn-primary"
-                    :disabled="form.processing"
-                >
-                    Guardar declaración
-                </button>
-                <button
-                    v-else-if="!profileEvidencePending"
-                    type="button"
-                    class="btn btn-primary"
-                    @click="emit('continue')"
-                >
-                    Continuar al Fólder A <Icon name="ArrowRight" :size="16" />
-                </button>
-            </div>
-            <div v-else-if="editable" class="row wrap form-section">
+            <div v-if="editable" class="row wrap form-section">
                 <button
                     type="submit"
                     class="btn btn-outline"

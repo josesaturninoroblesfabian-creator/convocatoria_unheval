@@ -310,7 +310,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         ];
         $this->put(route('applications.merits', $doctorApp), ['merits' => $merits])->assertSessionHas('success');
 
-        foreach (['solicitud', 'habilitacion', 'acad_'.$bachelorId, 'acad_'.$titleId, 'acad_'.$doctorId, 'exp_'.$expId, $unaccreditedExperienceKey, 'campo_colegiatura'] as $key) {
+        foreach (['solicitud', 'habilitacion', 'acad_'.$bachelorId, 'acad_'.$titleId, 'acad_'.$doctorId, 'exp_'.$expId, $unaccreditedExperienceKey] as $key) {
             $this->post(route('applications.upload', $doctorApp), [
                 'requirement_key' => $key,
                 'file' => new UploadedFile(database_path('fixtures/sustento-demo.pdf'), 'sustento.pdf', 'application/pdf', null, true),

@@ -29,16 +29,25 @@ const props = defineProps({
 const usesCredentials = computed(
     () => !!props.screening?.rules?.academic_credentials,
 );
+const profileAnswers = computed(() =>
+    Object.entries(props.application.form_data?.answers ?? {}).filter(
+        ([key]) => key !== "colegiatura",
+    ),
+);
+const reviewsLicenseIndividually = computed(() =>
+    props.documentRequirements.some(
+        ({ key, required }) =>
+            ["habilitacion", "campo_colegiatura"].includes(key) &&
+            (required ||
+                props.application.documents.some(
+                    (document) => document.requirement_key === key,
+                )),
+    ),
+);
 const aptitudeGroups = computed(() =>
     [
         {
-            title: "Datos y perfil · Habilitación profesional",
-            items: props.documentRequirements.filter(
-                (requirement) => requirement.section === "perfil",
-            ),
-        },
-        {
-            title: "Fólder A · Documentos y declaraciones",
+            title: "Fólder A · Documentos de inscripción",
             items: props.documentRequirements.filter(
                 (requirement) => requirement.section === "administrativos",
             ),
@@ -46,10 +55,7 @@ const aptitudeGroups = computed(() =>
         {
             title: "Fólder B · Sustentos del perfil",
             items: props.documentRequirements.filter(
-                (requirement) =>
-                    !["perfil", "administrativos"].includes(
-                        requirement.section,
-                    ),
+                (requirement) => requirement.section !== "administrativos",
             ),
         },
     ].filter((group) => group.items.length),
@@ -338,7 +344,7 @@ function submitResolve() {
                 ><b>{{ course.hours }} horas · {{ course.date }}</b>
             </div>
             <div
-                v-for="(answer, key) in application.form_data.answers"
+                v-for="[key, answer] in profileAnswers"
                 :key="key"
                 class="schedule-row"
             >
@@ -346,10 +352,6 @@ function submitResolve() {
                     (key === "especialidad" &&
                     screening.rules?.specialty_requirement
                         ? "Especialidad declarada"
-                        : null) ||
-                    (key === "colegiatura" &&
-                    screening.rules?.require_professional_license
-                        ? "Habilitación profesional declarada"
                         : null) ||
                     application.vacancy.screening_rules?.fields?.find(
                         (f) => f.key === key,
@@ -466,7 +468,7 @@ function submitResolve() {
                         v-if="
                             canWrite &&
                             application.documents.length &&
-                            !screening.rules?.require_professional_license
+                            !reviewsLicenseIndividually
                         "
                         type="button"
                         class="btn btn-outline btn-sm full"

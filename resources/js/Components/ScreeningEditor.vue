@@ -216,23 +216,6 @@ function removeRequirement(index) {
                 </p>
             </details>
             <section class="form-section">
-                <h4 class="mb-3 font-semibold">
-                    Colegiatura y habilitación profesional
-                </h4>
-                <label class="check-label">
-                    <input
-                        type="checkbox"
-                        v-model="model.require_professional_license"
-                    />
-                    Exigir habilitación profesional vigente
-                </label>
-                <p v-if="model.require_professional_license" class="muted mt-2">
-                    El postulante confirma su habilitación y adjunta la
-                    constancia en este paso. El jurado verifica el PDF al
-                    revisar el expediente.
-                </p>
-            </section>
-            <section class="form-section">
                 <details
                     class="custom-field-editor"
                     :open="model.fields.length > 0"

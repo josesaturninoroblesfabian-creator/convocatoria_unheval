@@ -32,7 +32,7 @@ const applicant = computed(
 const contactComplete = computed(() =>
     Boolean(applicant.value.document_number && applicant.value.phone),
 );
-const profileDeclarationReady = computed(
+const profileReady = computed(
     () =>
         contactComplete.value &&
         props.screening.eligible &&
@@ -49,14 +49,9 @@ const documents = computed(() =>
     ),
 );
 const sections = {
-    perfil: {
-        title: "Datos y perfil",
-        description: "Constancia de habilitación",
-        step: 1,
-    },
     administrativos: {
         title: "Fólder A",
-        description: "Solicitud y documentos administrativos",
+        description: "Solicitud, declaraciones y constancias",
         step: 2,
     },
     curriculo: {
@@ -89,14 +84,6 @@ const requirementsByKey = computed(() =>
     Object.fromEntries(
         props.documentRequirements.map((item) => [item.key, item]),
     ),
-);
-const profileEvidencePending = computed(() =>
-    groupedDocuments.value.perfil.some(
-        (requirement) => !documents.value[requirement.key],
-    ),
-);
-const profileReady = computed(
-    () => profileDeclarationReady.value && !profileEvidencePending.value,
 );
 const missingFolderA = computed(() =>
     groupedDocuments.value.administrativos.filter(
@@ -825,28 +812,10 @@ const finalStatus = {
                         :application="application"
                         :report="screening"
                         :profile-credentials="profileCredentials"
-                        :profile-evidence-pending="profileEvidencePending"
-                        :can-upload-profile-evidence="profileDeclarationReady"
                         :editable="editable"
                         @dirty="profileDirty = $event"
                         @continue="navigate(2)"
-                    >
-                        <template #license-document>
-                            <ApplicationDocuments
-                                :requirements="groupedDocuments.perfil"
-                                :documents="documents"
-                                :editable="editable"
-                                :upload-disabled="!profileDeclarationReady"
-                                :uploading="
-                                    upload.processing
-                                        ? upload.requirement_key
-                                        : ''
-                                "
-                                :upload-error="uploadError"
-                                @select-file="selectFile"
-                            />
-                        </template>
-                    </StructuredApplicationForm>
+                    />
                     <div v-else class="row end form-section">
                         <button
                             type="button"
@@ -864,12 +833,13 @@ const finalStatus = {
                     <div class="panel-heading">
                         <Icon name="FolderOpen" />
                         <h2 ref="stepHeading" tabindex="-1">
-                            Fólder A · Solicitud y declaraciones
+                            Fólder A · Documentos de inscripción
                         </h2>
                     </div>
                     <p v-if="groupedDocuments.administrativos.length">
-                        Adjunta un PDF de hasta 5 MB por documento. Usa los
-                        formatos de las bases y firma donde se indique.
+                        Adjunta un PDF de hasta 5 MB en cada fila. Presenta cada
+                        declaración jurada en un archivo independiente y usa los
+                        formatos y firmas que indiquen las bases.
                     </p>
                     <p v-else>
                         Esta plaza no ha configurado documentos administrativos

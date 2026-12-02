@@ -304,6 +304,8 @@ class VacancyManagementController extends Controller
         return Inertia::render('VacancyForm', [
             'call' => $call?->only('id', 'code', 'title', 'modality', 'opens_at', 'closes_at', 'disclosure_starts_at', 'disclosure_ends_at'),
             'vacancy' => $vacancy,
+            'configuredRequirements' => $vacancy ? ApplicantScreening::configuredRequirements($vacancy) : [],
+            'folderAGuide' => $call?->modality === 'NOMBRAMIENTO' ? config('recruitment.appointment_folder_a') : [],
             'hasEvaluation' => $hasEvaluation,
             'usesLegacyScreeningScores' => ! $hasEvaluation && ! $call?->evaluation_template && (bool) $call?->rubric,
             'curriculumRequirementKeys' => $vacancy

@@ -16,6 +16,8 @@ const props = defineProps({
     hasEvaluation: Boolean,
     usesLegacyScreeningScores: Boolean,
     curriculumRequirementKeys: { type: Array, default: () => [] },
+    configuredRequirements: { type: Array, default: () => [] },
+    folderAGuide: { type: Array, default: () => [] },
     maxRequirements: Number,
 });
 const firstVacancy = computed(() => !props.call);
@@ -164,28 +166,21 @@ function prevStep() {
     }
 }
 const initialScreening = props.vacancy?.screening_rules;
-const isLegacyLicenseField = (field) =>
-    field.key === "colegiatura" &&
-    field.required &&
-    field.requires_document &&
-    field.expected_value === "Sí, habilitado";
 const aptitude = useForm({
-    requirements: (props.vacancy?.requirements ?? []).map((item) => ({
+    requirements: props.configuredRequirements.map((item) => ({
         ...item,
     })),
     screening_rules: initialScreening
         ? {
               ...defaultScreeningRules(),
               ...initialScreening,
-              require_professional_license:
-                  initialScreening.require_professional_license ??
-                  Boolean(initialScreening.fields?.some(isLegacyLicenseField)),
+              require_professional_license: false,
               degree_points: {
                   ...defaultScreeningRules().degree_points,
                   ...(initialScreening.degree_points ?? {}),
               },
               fields: (initialScreening.fields ?? [])
-                  .filter((field) => !isLegacyLicenseField(field))
+                  .filter((field) => field.key !== "colegiatura")
                   .map((field) => ({
                       ...field,
                       options: [...(field.options ?? [])],
@@ -208,6 +203,14 @@ const aptitudeSteps = [
     { id: "configuracion-folder-b", title: "Fólder B" },
 ];
 const bonusKey = "bonificacion_discapacidad";
+const licenseKey = "habilitacion";
+const folderAKey = (key) => (key === "campo_colegiatura" ? licenseKey : key);
+const folderAGuideEntries = new Map(
+    props.folderAGuide.map((item, index) => [
+        item.key,
+        { ...item, number: index + 1 },
+    ]),
+);
 const syllabusKey = "silabo_interno";
 const isSyllabus = (key) =>
     key === "silabo" ||
@@ -216,10 +219,8 @@ const isSyllabus = (key) =>
 const curriculumKeys = computed(() => new Set(props.curriculumRequirementKeys));
 const belongsToFolderB = (key) =>
     isSyllabus(key) || curriculumKeys.value.has(key);
-const hasProfileLicense = computed(
-    () =>
-        aptitude.screening_rules.enabled &&
-        aptitude.screening_rules.require_professional_license,
+const hasLicense = computed(() =>
+    aptitude.requirements.some((item) => folderAKey(item.key) === licenseKey),
 );
 function navigateAptitudeStep(number) {
     aptitudeStep.value = number;
@@ -247,6 +248,7 @@ const documentSteps = computed(() => {
     const entries = aptitude.requirements.map((item, index) => ({
         item,
         index,
+        guide: folderAGuideEntries.get(folderAKey(item.key)),
     }));
     const curriculum = entries.filter(({ item }) =>
         curriculumKeys.value.has(item.key),
@@ -261,12 +263,7 @@ const documentSteps = computed(() => {
             groups: [
                 {
                     entries: entries.filter(
-                        ({ item }) =>
-                            !belongsToFolderB(item.key) &&
-                            (!hasProfileLicense.value ||
-                                !["habilitacion", "campo_colegiatura"].includes(
-                                    item.key,
-                                )),
+                        ({ item }) => !belongsToFolderB(item.key),
                     ),
                 },
             ],
@@ -317,6 +314,13 @@ function addRequirement(bonus = false) {
         required: !bonus,
     });
 }
+function addLicense() {
+    aptitude.requirements.push({
+        key: licenseKey,
+        label: "Constancia de habilitación profesional vigente",
+        required: true,
+    });
+}
 function addSyllabus() {
     aptitude.requirements.push({
         key: syllabusKey,
@@ -325,70 +329,23 @@ function addSyllabus() {
     });
 }
 function loadFolderABase() {
-    const base = [
-        [
-            "solicitud_inscripcion",
-            "Solicitud de inscripción dirigida al decano",
-            true,
-        ],
-        [
-            "dj_incompatibilidad",
-            "Declaración jurada de incompatibilidad horaria, remunerativa o de cargos",
-            true,
-        ],
-        [
-            "dj_reglamento_perfil",
-            "Declaración jurada de conocimiento del reglamento y cumplimiento del perfil",
-            true,
-        ],
-        [
-            "dj_nepotismo",
-            "Declaración jurada de ausencia de incompatibilidad por parentesco",
-            true,
-        ],
-        [
-            "dj_inhabilitados",
-            "Declaración jurada sobre el Registro de Inhabilitados",
-            true,
-        ],
-        [
-            "dj_impedimentos",
-            "Declaración jurada de ausencia de otros impedimentos para trabajar en una institución pública",
-            true,
-        ],
-        [
-            "habilitacion",
-            "Constancia de habilitación profesional, cuando corresponda",
-            false,
-        ],
-        [
-            "dj_delitos",
-            "Declaración jurada sobre delitos previstos en las bases",
-            true,
-        ],
-        [
-            "dj_separacion",
-            "Declaración jurada sobre separación por hostigamiento sexual, terrorismo o violación sexual",
-            true,
-        ],
-        [bonusKey, "Sustento de discapacidad para bonificación final", false],
-        ["identidad", "Copia del DNI", true],
-        [
-            "fotografia",
-            "Fotografía actual tamaño pasaporte, en fondo blanco (en PDF)",
-            true,
-        ],
-    ].map(([key, label, required]) => ({ key, label, required }));
     const retained = aptitude.requirements.filter(
         (item) =>
             item.key !== "solicitud" ||
             item.label !==
                 "Solicitud de inscripción y declaraciones juradas (Fólder A)",
     );
-    const additions = base.filter(
-        (item) => !retained.some((existing) => existing.key === item.key),
+    const existing = new Map(
+        retained.map((item) => [folderAKey(item.key), item]),
     );
-    if (retained.length + additions.length > props.maxRequirements) {
+    const guide = props.folderAGuide.map(
+        ({ key, label, required }) =>
+            existing.get(key) ?? { key, label, required },
+    );
+    const remaining = retained.filter(
+        (item) => !folderAGuideEntries.has(folderAKey(item.key)),
+    );
+    if (guide.length + remaining.length > props.maxRequirements) {
         aptitude.setError(
             "requirements",
             "Quita los requisitos sobrantes antes de cargar la lista completa.",
@@ -396,7 +353,7 @@ function loadFolderABase() {
         return;
     }
     aptitude.clearErrors("requirements");
-    aptitude.requirements = [...retained, ...additions];
+    aptitude.requirements = [...guide, ...remaining];
 }
 const removing = useForm({});
 const fileInput = ref(null);
@@ -1199,15 +1156,52 @@ function removeDocument() {
                     Aspectos externos cuando se guardan ambas rúbricas.
                 </p>
                 <p v-else class="muted">
-                    Configura cada documento y declaración por separado para que
-                    el postulante adjunte su PDF y el jurado lo pueda revisar.
+                    Define qué PDF debe adjuntar el postulante. Marca la
+                    constancia de habilitación como obligatoria si la plaza la
+                    exige. El jurado revisa cada documento por separado.
                 </p>
-                <p
-                    v-if="!step.syllabus && hasProfileLicense"
-                    class="muted mt-2"
-                >
-                    La constancia de habilitación se adjunta en Datos y perfil.
-                </p>
+                <div v-if="!step.syllabus" class="row wrap mt-3">
+                    <button
+                        v-if="folderAGuide.length"
+                        type="button"
+                        class="btn btn-outline"
+                        @click="loadFolderABase"
+                    >
+                        Cargar guía de nombramiento
+                    </button>
+                    <button
+                        v-if="
+                            !hasLicense &&
+                            aptitude.requirements.length < maxRequirements
+                        "
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addLicense"
+                    >
+                        Añadir constancia de habilitación
+                    </button>
+                    <button
+                        v-if="aptitude.requirements.length < maxRequirements"
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addRequirement()"
+                    >
+                        Añadir otro documento
+                    </button>
+                    <button
+                        v-if="
+                            aptitude.requirements.length < maxRequirements &&
+                            !aptitude.requirements.some(
+                                (item) => item.key === bonusKey,
+                            )
+                        "
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addRequirement(true)"
+                    >
+                        Añadir sustento opcional de bonificación
+                    </button>
+                </div>
                 <div
                     v-for="group in step.groups"
                     :key="group.title ?? step.id"
@@ -1217,16 +1211,24 @@ function removeDocument() {
                         {{ group.title }}
                     </h4>
                     <div
-                        v-for="{ item, index } in group.entries"
+                        v-for="{ item, index, guide } in group.entries"
                         :key="item.key"
                         class="entry-card"
                     >
-                        <label
-                            >Documento o declaración<input
+                        <label>
+                            <template v-if="guide">
+                                Documento {{ guide.number }} de la guía
+                            </template>
+                            <template v-else>Documento o declaración</template>
+                            <input
                                 v-model="item.label"
-                                required
+                                :required="aptitudeStep === step.number"
                                 maxlength="1000"
-                        /></label>
+                            />
+                        </label>
+                        <p v-if="guide" class="muted mt-2">
+                            {{ guide.detail }}
+                        </p>
                         <label class="check-label"
                             ><input
                                 v-model="item.required"
@@ -1244,38 +1246,7 @@ function removeDocument() {
                         </button>
                     </div>
                 </div>
-                <div v-if="!step.syllabus" class="row wrap mt-3">
-                    <button
-                        v-if="aptitude.requirements.length < maxRequirements"
-                        type="button"
-                        class="btn btn-outline"
-                        @click="addRequirement()"
-                    >
-                        Añadir sustento
-                    </button>
-                    <button
-                        v-if="aptitude.requirements.length < maxRequirements"
-                        type="button"
-                        class="btn btn-outline"
-                        @click="loadFolderABase"
-                    >
-                        Cargar Fólder A base
-                    </button>
-                    <button
-                        v-if="
-                            aptitude.requirements.length < maxRequirements &&
-                            !aptitude.requirements.some(
-                                (item) => item.key === bonusKey,
-                            )
-                        "
-                        type="button"
-                        class="btn btn-outline"
-                        @click="addRequirement(true)"
-                    >
-                        Añadir sustento opcional de bonificación
-                    </button>
-                </div>
-                <div v-else class="row wrap mt-3">
+                <div v-if="step.syllabus" class="row wrap mt-3">
                     <button
                         v-if="
                             aptitude.requirements.length < maxRequirements &&
