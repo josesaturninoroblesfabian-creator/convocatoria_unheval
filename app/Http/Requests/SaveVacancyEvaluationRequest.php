@@ -29,7 +29,7 @@ class SaveVacancyEvaluationRequest extends FormRequest
             'rubrics.*.guidance' => ['nullable', 'string', 'max:2000'],
             'rubrics.*.note' => ['nullable', 'string', 'max:1000'],
             'rubrics.*.items' => ['required', 'array', 'list', 'max:30'],
-            'rubrics.*.items.*' => [$internal ? 'array:key,name,levels' : 'array:key,name,unit,points'],
+            'rubrics.*.items.*' => [$internal ? 'array:key,name,levels' : 'array:key,name,unit,points,evidence'],
             'rubrics.*.items.*.key' => ['required', 'alpha_dash:ascii', 'max:50'],
             'rubrics.*.items.*.name' => ['required', 'string', 'max:250'],
             ...($internal ? [
@@ -41,6 +41,7 @@ class SaveVacancyEvaluationRequest extends FormRequest
                 'rubrics.*.max' => ['bail', 'required', 'numeric', 'decimal:0,2', 'between:0.01,100'],
                 'rubrics.*.items.*.points' => $points,
                 'rubrics.*.items.*.unit' => ['required', 'string', 'max:180'],
+                'rubrics.*.items.*.evidence' => ['nullable', 'string', 'max:500'],
             ]),
         ];
     }

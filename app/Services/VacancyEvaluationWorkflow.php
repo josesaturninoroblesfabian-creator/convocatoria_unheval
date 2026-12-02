@@ -160,6 +160,7 @@ class VacancyEvaluationWorkflow
                     ...$item,
                     'rubric' => $rubric['key'],
                     'rubric_name' => $rubric['name'],
+                    'rubric_guidance' => $rubric['guidance'] ?? null,
                     'rubric_max' => $rubric['max'],
                 ];
             }

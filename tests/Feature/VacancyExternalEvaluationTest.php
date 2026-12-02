@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Application;
 use App\Models\AuditEvent;
 use App\Models\RecruitmentCall;
 use App\Models\User;
@@ -52,6 +53,7 @@ class VacancyExternalEvaluationTest extends TestCase
         $otherVacancy = Vacancy::factory()->for($call)->create(['category' => 'ASOCIADO']);
         $payload = $this->payload($vacancy);
         $payload['rubrics'][0]['items'][0]['points'] = 9;
+        $payload['rubrics'][0]['items'][0]['evidence'] = 'Diploma de doctorado con el nombre de la institución.';
         $payload['rubrics'][0]['note'] = 'Revisar constancia de reconocimiento.';
         $payload['rubrics'][0]['name'] = 'Formación y credenciales';
         $payload['rubrics'][0]['max'] = 11;
@@ -83,6 +85,14 @@ class VacancyExternalEvaluationTest extends TestCase
         $this->assertSame('innovacion', $saved['rubrics'][11]['key']);
         $this->assertSame(['previous' => 36, 'current' => 37], AuditEvent::sole()->metadata['minimum']);
 
+        $this->get(route('management.vacancies.edit', $vacancy))->assertInertia(fn (Assert $page) => $page
+            ->where('folderBRubrics.external.saved', true)
+            ->where('folderBRubrics.external.rubrics.0', 'Formación y credenciales')
+            ->where('folderBRubrics.internal.saved', false)
+            ->has('folderBRubrics.internal.rubrics', 3));
+        $this->get(route('management.vacancies.external.edit', ['vacancy' => $vacancy, 'editar' => 1]))
+            ->assertInertia(fn (Assert $page) => $page->where('startEditing', true));
+
         $this->get(route('management.calls.show', $call))->assertInertia(fn (Assert $page) => $page
             ->where('configuredExternalVacancyIds', [$vacancy->id])
             ->missing('call.vacancies.0.external_evaluation')
@@ -90,6 +100,18 @@ class VacancyExternalEvaluationTest extends TestCase
         $this->post(route('management.calls.transition', $call), ['status' => 'PUBLICADA'])->assertSessionHasErrors([
             'status' => 'La publicación queda pendiente hasta completar el flujo de evaluación por plaza.',
         ]);
+
+        $vacancy->update(['internal_evaluation' => InternalEvaluationRubric::template('NOMBRAMIENTO', 'PRINCIPAL')]);
+        $call->update(['status' => 'PUBLICADA']);
+        $application = Application::factory()->for($call)->for($vacancy)->create();
+        $this->actingAs($application->user)->get(route('applications.show', $application))
+            ->assertInertia(fn (Assert $page) => $page->where('meritCriteria.formacion:doctor.evidence', 'Diploma de doctorado con el nombre de la institución.'));
+
+        $juror = User::factory()->juror()->create();
+        $vacancy->jurors()->attach($juror);
+        $application->update(['status' => 'APTO', 'submitted_at' => now()]);
+        $this->actingAs($juror)->get(route('review.show', $application))
+            ->assertInertia(fn (Assert $page) => $page->where('meritCriteria.formacion:doctor.evidence', 'Diploma de doctorado con el nombre de la institución.'));
     }
 
     public function test_template_rejects_values_above_the_rubric_cap(): void

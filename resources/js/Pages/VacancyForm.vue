@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Link, useForm } from "@inertiajs/vue3";
 import AppLayout from "../Layouts/AppLayout.vue";
 import Errors from "../Components/Errors.vue";
@@ -14,7 +14,7 @@ const props = defineProps({
     contractHours: Object,
     academicCatalog: Object,
     hasEvaluation: Boolean,
-    folderBScoreLimits: { type: Object, default: () => ({}) },
+    folderBRubrics: { type: Object, default: () => ({}) },
     usesLegacyScreeningScores: Boolean,
     curriculumRequirementKeys: { type: Array, default: () => [] },
     configuredRequirements: { type: Array, default: () => [] },
@@ -223,14 +223,36 @@ const isSyllabus = (key) =>
 const curriculumKeys = computed(() => new Set(props.curriculumRequirementKeys));
 const belongsToFolderB = (key) =>
     isSyllabus(key) || curriculumKeys.value.has(key);
-const hasLicense = computed(() =>
-    aptitude.requirements.some((item) => folderAKey(item.key) === licenseKey),
-);
+const folderAPresets = computed(() => {
+    const existing = new Set(
+        aptitude.requirements.map((item) => folderAKey(item.key)),
+    );
+    const presets = props.folderAGuide.length
+        ? props.folderAGuide
+        : [
+              {
+                  key: licenseKey,
+                  label: "Constancia de habilitación profesional vigente",
+                  required: true,
+              },
+              {
+                  key: bonusKey,
+                  label: "Sustento de discapacidad para bonificación final",
+                  required: false,
+              },
+          ];
+    return presets.filter((item) => !existing.has(item.key));
+});
 function navigateAptitudeStep(number) {
     aptitudeStep.value = number;
     aptitudeWizard.value?.focus();
     aptitudeWizard.value?.scrollIntoView({ block: "start" });
 }
+onMounted(() => {
+    if (props.vacancy && window.location.hash === "#configuracion-folder-b") {
+        navigateAptitudeStep(3);
+    }
+});
 function saveAptitude() {
     aptitude.put(url(vacancyPath.value + "/aptitud"), {
         preserveScroll: true,
@@ -311,19 +333,17 @@ const canLoadSyllabusCourses = computed(
         aptitude.requirements.length + syllabusCourses.value.length <=
             props.maxRequirements,
 );
-function addRequirement(bonus = false) {
-    aptitude.requirements.push({
-        key: bonus ? bonusKey : screeningRecordId(),
-        label: bonus ? "Sustento de discapacidad para bonificación final" : "",
-        required: !bonus,
-    });
-}
-function addLicense() {
-    aptitude.requirements.push({
-        key: licenseKey,
-        label: "Constancia de habilitación profesional vigente",
-        required: true,
-    });
+function addRequirement(preset, event) {
+    aptitude.requirements.push(
+        preset
+            ? {
+                  key: preset.key,
+                  label: preset.label,
+                  required: preset.required,
+              }
+            : { key: screeningRecordId(), label: "", required: true },
+    );
+    event.currentTarget.closest("details").open = false;
 }
 function addSyllabus() {
     aptitude.requirements.push({
@@ -359,6 +379,14 @@ function loadFolderABase() {
     aptitude.clearErrors("requirements");
     aptitude.requirements = [...guide, ...remaining];
 }
+const canOpenRubrics = computed(
+    () =>
+        !form.isDirty &&
+        !aptitude.isDirty &&
+        !aptitude.processing &&
+        !attachment.file &&
+        !attachment.processing,
+);
 const removing = useForm({});
 const fileInput = ref(null);
 const selectedDocument = ref(null);
@@ -1171,25 +1199,74 @@ function removeDocument() {
                                     : "Configura los PDF de sílabo que se entregan con el expediente. Los jurados califican el sílabo, la clase modelo y la entrevista."
                             }}
                         </p>
-                        <p v-if="folderBScoreLimits[stage.key]">
-                            Mínimo
-                            {{
-                                evaluationPoints.format(
-                                    folderBScoreLimits[stage.key].minimum,
-                                )
-                            }}
-                            de
-                            {{
-                                evaluationPoints.format(
-                                    folderBScoreLimits[stage.key].maximum,
-                                )
-                            }}
-                            puntos
+                        <template v-if="folderBRubrics[stage.key]">
+                            <p>
+                                Mínimo
+                                {{
+                                    evaluationPoints.format(
+                                        folderBRubrics[stage.key].minimum,
+                                    )
+                                }}
+                                de
+                                {{
+                                    evaluationPoints.format(
+                                        folderBRubrics[stage.key].maximum,
+                                    )
+                                }}
+                                puntos
+                            </p>
+                            <p
+                                v-if="!folderBRubrics[stage.key].saved"
+                                class="muted"
+                            >
+                                Plantilla de la categoría pendiente de guardar.
+                            </p>
+                            <details class="mt-2">
+                                <summary>
+                                    Ver
+                                    {{
+                                        folderBRubrics[stage.key].rubrics.length
+                                    }}
+                                    rubros
+                                </summary>
+                                <ol class="mt-2 list-decimal space-y-1 pl-5">
+                                    <li
+                                        v-for="(name, index) in folderBRubrics[
+                                            stage.key
+                                        ].rubrics"
+                                        :key="index"
+                                    >
+                                        {{ name }}
+                                    </li>
+                                </ol>
+                            </details>
+                            <Link
+                                v-if="canOpenRubrics"
+                                :href="url(folderBRubrics[stage.key].editUrl)"
+                                class="btn btn-outline btn-sm mt-3"
+                            >
+                                {{
+                                    folderBRubrics[stage.key].saved
+                                        ? "Editar"
+                                        : "Configurar"
+                                }}
+                                {{ stage.name.toLowerCase() }}
+                                <Icon name="ArrowRight" :size="15" />
+                            </Link>
+                        </template>
+                        <p v-else class="muted">
+                            Selecciona una categoría con una rúbrica disponible.
                         </p>
-                        <p v-else>Rúbrica pendiente de guardar</p>
                     </section>
                 </div>
-                <p v-else class="muted">
+                <p v-if="step.syllabus && !canOpenRubrics" class="notice">
+                    {{
+                        hasEvaluation && form.category !== vacancy.category
+                            ? "Al guardar la nueva categoría se reiniciarán las rúbricas con los mínimos que le corresponden."
+                            : "Guarda los cambios pendientes antes de abrir las rúbricas."
+                    }}
+                </p>
+                <p v-if="!step.syllabus" class="muted">
                     Define qué PDF debe adjuntar el postulante. Marca la
                     constancia de habilitación como obligatoria si la plaza la
                     exige. El jurado revisa cada documento por separado.
@@ -1203,38 +1280,37 @@ function removeDocument() {
                     >
                         Cargar guía de nombramiento
                     </button>
-                    <button
-                        v-if="
-                            !hasLicense &&
-                            aptitude.requirements.length < maxRequirements
-                        "
-                        type="button"
-                        class="btn btn-outline"
-                        @click="addLicense"
-                    >
-                        Añadir constancia de habilitación
-                    </button>
-                    <button
+                    <details
                         v-if="aptitude.requirements.length < maxRequirements"
-                        type="button"
-                        class="btn btn-outline"
-                        @click="addRequirement()"
+                        class="w-fit"
                     >
-                        Añadir otro documento
-                    </button>
-                    <button
-                        v-if="
-                            aptitude.requirements.length < maxRequirements &&
-                            !aptitude.requirements.some(
-                                (item) => item.key === bonusKey,
-                            )
-                        "
-                        type="button"
-                        class="btn btn-outline"
-                        @click="addRequirement(true)"
-                    >
-                        Añadir sustento opcional de bonificación
-                    </button>
+                        <summary class="btn btn-outline">
+                            Añadir otro documento
+                        </summary>
+                        <ul class="grid gap-2 mt-2">
+                            <li>
+                                <button
+                                    type="button"
+                                    class="text-link"
+                                    @click="addRequirement(null, $event)"
+                                >
+                                    Documento personalizado
+                                </button>
+                            </li>
+                            <li
+                                v-for="preset in folderAPresets"
+                                :key="preset.key"
+                            >
+                                <button
+                                    type="button"
+                                    class="text-link text-left"
+                                    @click="addRequirement(preset, $event)"
+                                >
+                                    {{ preset.label }}
+                                </button>
+                            </li>
+                        </ul>
+                    </details>
                 </div>
                 <div
                     v-for="group in step.groups"
@@ -1335,51 +1411,6 @@ function removeDocument() {
                 </div>
             </div>
         </form>
-        <div v-if="vacancy" class="notice row between wrap">
-            <div>
-                <strong>Siguiente paso · Rúbricas de evaluación</strong>
-                <p v-if="hasEvaluation && form.category !== vacancy.category">
-                    Al guardar el cambio de categoría se reiniciarán las
-                    rúbricas para cargar los mínimos que corresponden.
-                </p>
-                <p
-                    v-else-if="
-                        form.isDirty || aptitude.isDirty || attachment.file
-                    "
-                >
-                    Guarda los cambios de la ficha y de los requisitos antes de
-                    abrir las rúbricas.
-                </p>
-                <p v-else>
-                    Revisa los aspectos externos e internos de esta plaza.
-                </p>
-            </div>
-            <Link
-                v-if="
-                    !form.isDirty &&
-                    !aptitude.isDirty &&
-                    !attachment.file &&
-                    !attachment.processing
-                "
-                :href="url(vacancyPath + '/aspectos-externos')"
-                class="btn btn-primary"
-            >
-                Aspectos externos
-                <Icon name="ArrowRight" :size="17" />
-            </Link>
-            <Link
-                v-if="
-                    !form.isDirty &&
-                    !aptitude.isDirty &&
-                    !attachment.file &&
-                    !attachment.processing
-                "
-                :href="url(vacancyPath + '/aspectos-internos')"
-                class="btn btn-outline"
-            >
-                Aspectos internos
-            </Link>
-        </div>
 
         <div
             v-if="selectedDocument"

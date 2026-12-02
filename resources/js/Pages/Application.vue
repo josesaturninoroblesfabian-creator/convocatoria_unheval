@@ -158,6 +158,7 @@ const groupedMeritCriteria = computed(() => {
             groups.set(criterion.rubric, {
                 key: criterion.rubric,
                 name: criterion.rubric_name,
+                guidance: criterion.rubric_guidance,
                 max: criterion.rubric_max,
                 items: [],
             });
@@ -1010,6 +1011,12 @@ const finalStatus = {
                                             {{ group.name }} · Máx.
                                             {{ group.max }} puntos
                                         </summary>
+                                        <p
+                                            v-if="group.guidance"
+                                            class="muted mt-2"
+                                        >
+                                            {{ group.guidance }}
+                                        </p>
                                         <ul
                                             class="mt-2 list-disc space-y-1 pl-5"
                                         >
@@ -1060,6 +1067,23 @@ const finalStatus = {
                                                 </optgroup>
                                             </select>
                                         </label>
+                                        <p
+                                            v-if="
+                                                meritCriteria[merit.criterion]
+                                                    ?.evidence
+                                            "
+                                            class="notice"
+                                        >
+                                            <strong>Sustento solicitado</strong>
+                                            <span
+                                                class="block whitespace-pre-line"
+                                                >{{
+                                                    meritCriteria[
+                                                        merit.criterion
+                                                    ].evidence
+                                                }}</span
+                                            >
+                                        </p>
                                         <label
                                             >Descripción del mérito<input
                                                 v-model="merit.description"

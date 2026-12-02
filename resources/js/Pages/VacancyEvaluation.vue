@@ -14,6 +14,7 @@ const props = defineProps({
     template: Object,
     configuration: Object,
     links: Object,
+    startEditing: Boolean,
 });
 const internal = props.stage === "internal";
 const title = internal ? "Aspectos internos" : "Aspectos externos";
@@ -21,7 +22,7 @@ const otherTitle = internal ? "Aspectos externos" : "Aspectos internos";
 const reference = props.template ?? props.configuration;
 const draft = props.configuration ?? props.template;
 const canEdit = props.call.status === "BORRADOR" && Boolean(props.template);
-const editing = ref(false);
+const editing = ref(canEdit && props.startEditing);
 const formatter = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 2 });
 
 function copyRubrics(source) {
@@ -152,7 +153,7 @@ function save() {
                         v-if="canEdit"
                         :href="url(links.vacancy)"
                         class="btn btn-outline btn-sm"
-                        >Ficha de la plaza</Link
+                        >Volver al Fólder B</Link
                     >
                 </div>
             </div>
@@ -369,7 +370,16 @@ function save() {
                                         v-for="item in section.items"
                                         :key="item.key"
                                     >
-                                        <td>{{ item.name }}</td>
+                                        <td>
+                                            {{ item.name }}
+                                            <small
+                                                v-if="
+                                                    !internal && item.evidence
+                                                "
+                                                class="muted block"
+                                                >{{ item.evidence }}</small
+                                            >
+                                        </td>
                                         <td v-if="!internal">
                                             {{ item.unit }}
                                         </td>
@@ -436,6 +446,15 @@ function save() {
                                             step="0.01"
                                     /></label>
                                 </div>
+                                <label v-if="!internal">
+                                    Sustento solicitado (opcional)
+                                    <textarea
+                                        v-model="item.evidence"
+                                        maxlength="500"
+                                        rows="2"
+                                        placeholder="Ej. Certificado con el nombre del evento y las horas acreditadas"
+                                    />
+                                </label>
                                 <template v-else>
                                     <div
                                         v-for="(level, position) in item.levels"

@@ -10,6 +10,8 @@ use App\Models\RecruitmentCall;
 use App\Models\Vacancy;
 use App\Services\ActaService;
 use App\Services\ApplicantScreening;
+use App\Services\ExternalEvaluationRubric;
+use App\Services\InternalEvaluationRubric;
 use App\Services\VacancyEvaluationWorkflow;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -300,6 +302,23 @@ class VacancyManagementController extends Controller
         abort_if($call && $call->status !== 'BORRADOR', 409);
 
         $hasEvaluation = $vacancy?->external_evaluation !== null || $vacancy?->internal_evaluation !== null;
+        $folderBRubrics = [];
+        if ($vacancy && $call) {
+            $saved = ['external' => $vacancy->external_evaluation, 'internal' => $vacancy->internal_evaluation];
+            $stages = [
+                'external' => $saved['external'] ?? ExternalEvaluationRubric::template($call->modality, $vacancy->category),
+                'internal' => $saved['internal'] ?? InternalEvaluationRubric::template($call->modality, $vacancy->category),
+            ];
+            foreach (array_filter($stages) as $stage => $rubric) {
+                $folderBRubrics[$stage] = [
+                    'saved' => $saved[$stage] !== null,
+                    'minimum' => $rubric['minimum'],
+                    'maximum' => $rubric['maximum'],
+                    'rubrics' => array_column($rubric['rubrics'], 'name'),
+                    'editUrl' => route('management.vacancies.'.$stage.'.edit', ['vacancy' => $vacancy, 'editar' => 1], false),
+                ];
+            }
+        }
 
         return Inertia::render('VacancyForm', [
             'call' => $call?->only('id', 'code', 'title', 'modality', 'opens_at', 'closes_at', 'disclosure_starts_at', 'disclosure_ends_at'),
@@ -307,10 +326,7 @@ class VacancyManagementController extends Controller
             'configuredRequirements' => $vacancy ? ApplicantScreening::configuredRequirements($vacancy) : [],
             'folderAGuide' => $call?->modality === 'NOMBRAMIENTO' ? config('recruitment.appointment_folder_a') : [],
             'hasEvaluation' => $hasEvaluation,
-            'folderBScoreLimits' => $vacancy ? array_map(
-                fn (array $rubric): array => array_intersect_key($rubric, ['minimum' => true, 'maximum' => true]),
-                array_filter(['external' => $vacancy->external_evaluation, 'internal' => $vacancy->internal_evaluation]),
-            ) : [],
+            'folderBRubrics' => (object) $folderBRubrics,
             'usesLegacyScreeningScores' => ! $hasEvaluation && ! $call?->evaluation_template && (bool) $call?->rubric,
             'curriculumRequirementKeys' => $vacancy
                 ? array_column(ApplicantScreening::groupVacancyRequirements($vacancy)['curriculo'] ?? [], 'key')

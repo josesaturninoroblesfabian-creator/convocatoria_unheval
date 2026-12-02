@@ -586,6 +586,12 @@ function refresh() {
                                 pts ({{ meritCriteria[entry.criterion].unit }})
                                 · Cantidad declarada {{ entry.quantity }}
                             </p>
+                            <p
+                                v-if="meritCriteria[entry.criterion].evidence"
+                                class="muted whitespace-pre-line"
+                            >
+                                {{ meritCriteria[entry.criterion].evidence }}
+                            </p>
                             <button
                                 v-if="documentFor(entry)"
                                 type="button"

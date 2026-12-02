@@ -9,6 +9,7 @@ use App\Models\Vacancy;
 use App\Services\ExternalEvaluationRubric;
 use App\Services\InternalEvaluationRubric;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -17,7 +18,7 @@ use Inertia\Response;
 
 class VacancyEvaluationController extends Controller
 {
-    public function edit(Vacancy $vacancy, string $stage): Response
+    public function edit(Request $request, Vacancy $vacancy, string $stage): Response
     {
         $call = $vacancy->recruitmentCall;
 
@@ -27,9 +28,10 @@ class VacancyEvaluationController extends Controller
             'vacancy' => $vacancy->only('id', 'faculty', 'school', 'airhsp', 'category', 'dedication', 'weekly_hours', 'public_documents'),
             'template' => $this->template($call, $vacancy, $stage),
             'configuration' => $vacancy->getAttribute($stage.'_evaluation'),
+            'startEditing' => $request->boolean('editar'),
             'links' => [
                 'call' => route('management.calls.show', $call, false),
-                'vacancy' => route('management.vacancies.edit', $vacancy, false),
+                'vacancy' => route('management.vacancies.edit', $vacancy, false).'#configuracion-folder-b',
                 'save' => route('management.vacancies.'.$stage.'.update', $vacancy, false),
                 'other' => route('management.vacancies.'.($stage === 'internal' ? 'external' : 'internal').'.edit', $vacancy, false),
             ],
@@ -127,6 +129,9 @@ class VacancyEvaluationController extends Controller
                     $maximum += max($points);
                 } else {
                     $item['points'] = (float) $item['points'];
+                    if (empty($item['evidence'])) {
+                        unset($item['evidence']);
+                    }
                     if ($item['points'] > (float) $rubric['max']) {
                         throw ValidationException::withMessages([$path.'.points' => 'El puntaje por unidad no puede superar el máximo del rubro.']);
                     }
