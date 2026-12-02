@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Models\Vacancy;
 use App\Notifications\ApplicationReceived;
 use App\Services\ApplicantScreening;
+use App\Services\ExternalEvaluationRubric;
+use App\Services\InternalEvaluationRubric;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
@@ -121,6 +123,45 @@ class StructuredApplicationTest extends TestCase
         $this->put($path.'/formulario', $data)->assertSessionHas('success');
         $this->assertModelMissing($document);
         Storage::disk('local')->assertMissing($document->path);
+    }
+
+    public function test_edited_profile_updates_linked_merits_and_only_asks_for_changed_support_again(): void
+    {
+        Storage::fake('local');
+        $application = $this->application(['academic_credentials' => true, 'minimum_degree' => 'titulo', 'count_from_bachelor' => false]);
+        $application->vacancy->update([
+            'external_evaluation' => ExternalEvaluationRubric::template('NOMBRAMIENTO', 'AUXILIAR'),
+            'internal_evaluation' => InternalEvaluationRubric::template('NOMBRAMIENTO', 'AUXILIAR'),
+        ]);
+        $title = ['id' => (string) Str::uuid(), 'kind' => 'titulo', 'name' => 'Título de prueba', 'institution' => 'Universidad de prueba', 'awarded_at' => '2012-01-01'];
+        $degree = [...$title, 'id' => (string) Str::uuid(), 'kind' => 'maestro', 'name' => 'Maestría de prueba'];
+        $data = [...$this->payload(), 'credentials' => [$title, $degree]];
+        $titleKey = 'acad_'.$title['id'];
+        $degreeKey = 'acad_'.$degree['id'];
+        $experienceKey = 'exp_'.$data['experience'][0]['id'];
+        $trainingKey = 'cap_'.$data['training'][0]['id'];
+        $this->actingAs($application->user)->put(route('applications.form', $application), $data)->assertSessionHas('success');
+        foreach ([$titleKey, $degreeKey, $experienceKey, $trainingKey] as $key) {
+            $file = new UploadedFile(database_path('fixtures/sustento-demo.pdf'), 'sustento.pdf', 'application/pdf', null, true);
+            $this->post(route('applications.upload', $application), ['file' => $file, 'requirement_key' => $key])->assertSessionHas('success');
+        }
+        $titleMerit = collect($application->fresh()->form_data['merits'])->firstWhere('reuse', $titleKey);
+
+        $data['credentials'] = [[...$title, 'name' => 'Título corregido']];
+        $data['experience'][0]['end_date'] = '2024-12-31';
+        $this->put(route('applications.form', $application), $data)->assertSessionHas('success');
+
+        $this->assertSame([$trainingKey], $application->documents()->pluck('requirement_key')->all());
+        $response = $this->get(route('applications.show', $application));
+        $response->assertInertia(fn (Assert $page) => $page
+            ->where('application.form_data.merits', [[...$titleMerit, 'description' => 'Título corregido · Universidad de prueba']])
+            ->where('curriculumIndex.0.document_key', $titleKey)
+        );
+        $requirements = collect($response->inertiaProps('documentRequirements'))->keyBy('key');
+        $this->assertSame('Título corregido', $requirements[$titleKey]['label']);
+        $this->assertSame('curriculo', $requirements[$titleKey]['section']);
+        $this->assertStringContainsString('2024-12-31', $requirements[$experienceKey]['detail']);
+        $this->assertFalse($requirements->has($degreeKey));
     }
 
     public function test_insufficient_experience_is_saved_but_blocks_documents_and_submission(): void

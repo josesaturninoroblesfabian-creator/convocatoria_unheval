@@ -278,6 +278,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         $titleId = (string) Str::uuid();
         $doctorId = (string) Str::uuid();
         $expId = (string) Str::uuid();
+        $unaccreditedExperienceKey = 'exp_'.Str::uuid();
 
         $this->put(route('applications.form', $doctorApp), [
             'statement' => 'Cumplo con el perfil y adjunto Fólder A.',
@@ -289,6 +290,7 @@ class VacancyApplicationWorkflowTest extends TestCase
             ],
             'experience' => [
                 ['id' => $expId, 'institution' => 'UNHEVAL', 'position' => 'Docente universitario', 'type' => 'docente', 'start_date' => '2018-01-01', 'end_date' => '2025-06-01'],
+                ['id' => substr($unaccreditedExperienceKey, 4), 'institution' => 'Otra institución', 'position' => 'Docente', 'type' => 'docente', 'start_date' => '2026-01-01', 'end_date' => '2026-02-01'],
             ],
             'training' => [],
             'answers' => ['colegiatura' => 'Sí, habilitado'],
@@ -297,7 +299,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         $this->get(route('applications.show', $doctorApp))->assertInertia(fn (Assert $page) => $page
             ->where('screening.eligible', true)
             ->where('screening.academic_points', 10)
-            ->where('screening.checks.1.label', 'Grado académico mínimo: Maestro / Magíster (acredita Doctor · 8 pts)')
+            ->where('screening.checks.1.label', 'Grado académico mínimo: Maestro / Magíster (Doctorado)')
             ->where('evaluationStatus.externalMinimum', 16)
             ->has('application.form_data.merits', 3));
         $this->assertSame('10.000', $doctorApp->fresh()->declared_score);
@@ -308,7 +310,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         ];
         $this->put(route('applications.merits', $doctorApp), ['merits' => $merits])->assertSessionHas('success');
 
-        foreach (['solicitud', 'habilitacion', 'acad_'.$bachelorId, 'acad_'.$titleId, 'acad_'.$doctorId, 'exp_'.$expId, 'campo_colegiatura'] as $key) {
+        foreach (['solicitud', 'habilitacion', 'acad_'.$bachelorId, 'acad_'.$titleId, 'acad_'.$doctorId, 'exp_'.$expId, $unaccreditedExperienceKey, 'campo_colegiatura'] as $key) {
             $this->post(route('applications.upload', $doctorApp), [
                 'requirement_key' => $key,
                 'file' => new UploadedFile(database_path('fixtures/sustento-demo.pdf'), 'sustento.pdf', 'application/pdf', null, true),
@@ -325,7 +327,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         $this->actingAs($jurors[0])->post(route('review.eligibility', $doctorApp), [
             'notes' => 'Credenciales base y Fólder A conformes.',
             'academic_profile_confirmed' => true,
-            'documents' => $doctorApp->documents()->pluck('id')->mapWithKeys(fn ($id) => [$id => 'CUMPLE'])->all(),
+            'documents' => $doctorApp->documents()->pluck('requirement_key', 'id')->map(fn (string $key): string => $key === $unaccreditedExperienceKey ? 'NO_CUMPLE' : 'CUMPLE')->all(),
         ])->assertSessionHas('success');
 
         $this->assertSame('APTO', $doctorApp->fresh()->status);

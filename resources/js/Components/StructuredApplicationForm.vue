@@ -15,19 +15,12 @@ const props = defineProps({
     application: Object,
     report: Object,
     editable: Boolean,
-    usesVacancyRubric: Boolean,
     profileCredentials: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["continue", "dirty"]);
 const initial = props.application.form_data || {};
 const usesCredentials = computed(
     () => !!props.report?.rules?.academic_credentials,
-);
-const usesEvaluationRubric = computed(
-    () =>
-        props.usesVacancyRubric ||
-        props.application.recruitment_call.evaluation_mode ===
-        "nombramiento_referencia",
 );
 const form = useForm({
     ...(usesCredentials.value
@@ -41,6 +34,16 @@ const form = useForm({
     training: initial.training || [],
     answers: initial.answers || {},
 });
+const showExperience = computed(
+    () =>
+        Number(props.report.rules.minimum_experience_months) > 0 ||
+        form.experience.length > 0,
+);
+const showTraining = computed(
+    () =>
+        Number(props.report.rules.minimum_training_hours) > 0 ||
+        form.training.length > 0,
+);
 watch(
     () => form.isDirty,
     (dirty) => emit("dirty", dirty),
@@ -71,7 +74,10 @@ function experience() {
         id: screeningRecordId(),
         institution: "",
         position: "",
-        type: "profesional",
+        type:
+            props.report.rules.experience_type === "docente"
+                ? "docente"
+                : "profesional",
         start_date: "",
         end_date: "",
     });
@@ -162,11 +168,12 @@ function example(years, topDegree = "maestro") {
     <section v-if="report?.enabled" class="structured-form">
         <div class="panel-heading">
             <Icon name="ClipboardCheck" />
-            <h2>Formulario de requisitos y méritos</h2>
+            <h2>Requisitos mínimos de la plaza</h2>
         </div>
         <p class="muted">
-            Registra información verificable. Primero comprobaremos los mínimos;
-            después adjuntarás el sustento de lo declarado.
+            Declara los datos que acreditan el perfil de la plaza. Al guardar,
+            verás qué mínimos cumples. Los PDF de formación y experiencia se
+            adjuntan en el Fólder B.
         </p>
         <div v-if="$page.props.demo && editable" class="demo-notice row wrap">
             <span>Casos ficticios para la demostración:</span
@@ -187,7 +194,7 @@ function example(years, topDegree = "maestro") {
                 class="btn btn-outline btn-sm"
                 @click="example(6, 'doctor')"
             >
-                Ejemplo con Doctorado (8 pts)
+                Ejemplo con doctorado
             </button>
         </div>
         <Errors :errors="form.errors" />
@@ -196,11 +203,9 @@ function example(years, topDegree = "maestro") {
                 <template v-if="usesCredentials">
                     <h3>Formación profesional</h3>
                     <p class="footnote">
-                        Registra por separado tus títulos, grados y segundas
-                        especialidades. Para el puntaje se considera un título
-                        profesional y el mayor puntaje de un grado admitido por
-                        las bases. Adjuntarás un PDF por credencial en el
-                        siguiente paso.
+                        Registra el título y el grado con los que acreditas el
+                        perfil. Si la plaza cuenta la experiencia desde el
+                        bachiller, registra también ese grado y su fecha.
                     </p>
                     <details
                         v-if="profileCredentials.length"
@@ -270,115 +275,124 @@ function example(years, topDegree = "maestro") {
                             :max="report.cutoff"
                     /></label>
                 </div>
-                <h3 class="form-section">Experiencia profesional y docente</h3>
-                <p class="footnote">
-                    Los periodos superpuestos se cuentan una sola vez. Deja la
-                    fecha de fin vacía si continúas en el puesto. El cálculo se
-                    limita a la fecha de corte.
-                </p>
-                <div
-                    v-for="(e, i) in form.experience"
-                    :key="e.id"
-                    class="entry-card"
-                >
-                    <div class="row between">
-                        <b>Periodo {{ i + 1 }}</b
-                        ><button
-                            type="button"
-                            class="text-link"
-                            @click="form.experience.splice(i, 1)"
-                        >
-                            Quitar
-                        </button>
+                <template v-if="showExperience">
+                    <h3 class="form-section">
+                        Experiencia profesional y docente
+                    </h3>
+                    <p class="footnote">
+                        Los periodos superpuestos se cuentan una sola vez. Deja
+                        la fecha de fin vacía si continúas en el puesto. El
+                        cálculo se limita a la fecha de corte.
+                    </p>
+                    <div
+                        v-for="(e, i) in form.experience"
+                        :key="e.id"
+                        class="entry-card"
+                    >
+                        <div class="row between">
+                            <b>Periodo {{ i + 1 }}</b
+                            ><button
+                                type="button"
+                                class="text-link"
+                                @click="form.experience.splice(i, 1)"
+                            >
+                                Quitar
+                            </button>
+                        </div>
+                        <div class="form-grid">
+                            <label
+                                >Institución<input
+                                    v-model="e.institution"
+                                    required
+                                    maxlength="200" /></label
+                            ><label
+                                >Cargo o función<input
+                                    v-model="e.position"
+                                    required
+                                    maxlength="200" /></label
+                            ><label
+                                >Tipo<select v-model="e.type">
+                                    <option value="profesional">
+                                        Profesional
+                                    </option>
+                                    <option value="docente">Docente</option>
+                                </select></label
+                            ><label
+                                >Desde<input
+                                    v-model="e.start_date"
+                                    type="date"
+                                    required
+                                    :max="report.cutoff" /></label
+                            ><label
+                                >Hasta (vacío si continúa)<input
+                                    v-model="e.end_date"
+                                    type="date"
+                                    :max="report.cutoff"
+                                    :min="e.start_date"
+                            /></label>
+                        </div>
                     </div>
-                    <div class="form-grid">
-                        <label
-                            >Institución<input
-                                v-model="e.institution"
-                                required
-                                maxlength="200" /></label
-                        ><label
-                            >Cargo o función<input
-                                v-model="e.position"
-                                required
-                                maxlength="200" /></label
-                        ><label
-                            >Tipo<select v-model="e.type">
-                                <option value="profesional">Profesional</option>
-                                <option value="docente">Docente</option>
-                            </select></label
-                        ><label
-                            >Desde<input
-                                v-model="e.start_date"
-                                type="date"
-                                required
-                                :max="report.cutoff" /></label
-                        ><label
-                            >Hasta (vacío si continúa)<input
-                                v-model="e.end_date"
-                                type="date"
-                                :max="report.cutoff"
-                                :min="e.start_date"
-                        /></label>
+                    <button
+                        type="button"
+                        class="btn btn-outline btn-sm"
+                        @click="experience"
+                    >
+                        <Icon name="Plus" :size="15" />Añadir periodo de
+                        servicio
+                    </button>
+                </template>
+                <template v-if="showTraining">
+                    <h3 class="form-section">Capacitaciones</h3>
+                    <div
+                        v-for="(c, i) in form.training"
+                        :key="c.id"
+                        class="entry-card"
+                    >
+                        <div class="row between">
+                            <b>Capacitación {{ i + 1 }}</b
+                            ><button
+                                type="button"
+                                class="text-link"
+                                @click="form.training.splice(i, 1)"
+                            >
+                                Quitar
+                            </button>
+                        </div>
+                        <div class="form-grid">
+                            <label
+                                >Curso o capacitación<input
+                                    v-model="c.name"
+                                    required
+                                    maxlength="250" /></label
+                            ><label
+                                >Institución emisora<input
+                                    v-model="c.institution"
+                                    required
+                                    maxlength="200" /></label
+                            ><label
+                                >Fecha del certificado<input
+                                    v-model="c.date"
+                                    type="date"
+                                    required
+                                    :max="report.cutoff" /></label
+                            ><label
+                                >Horas acreditadas<input
+                                    v-model.number="c.hours"
+                                    type="number"
+                                    min="1"
+                                    max="5000"
+                                    required
+                            /></label>
+                        </div>
                     </div>
-                </div>
-                <button
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="experience"
-                >
-                    <Icon name="Plus" :size="15" />Añadir periodo de servicio
-                </button>
-                <h3 class="form-section">Capacitaciones</h3>
-                <div
-                    v-for="(c, i) in form.training"
-                    :key="c.id"
-                    class="entry-card"
-                >
-                    <div class="row between">
-                        <b>Capacitación {{ i + 1 }}</b
-                        ><button
-                            type="button"
-                            class="text-link"
-                            @click="form.training.splice(i, 1)"
-                        >
-                            Quitar
-                        </button>
-                    </div>
-                    <div class="form-grid">
-                        <label
-                            >Curso o capacitación<input
-                                v-model="c.name"
-                                required
-                                maxlength="250" /></label
-                        ><label
-                            >Institución emisora<input
-                                v-model="c.institution"
-                                required
-                                maxlength="200" /></label
-                        ><label
-                            >Fecha del certificado<input
-                                v-model="c.date"
-                                type="date"
-                                required
-                                :max="report.cutoff" /></label
-                        ><label
-                            >Horas acreditadas<input
-                                v-model.number="c.hours"
-                                type="number"
-                                min="1"
-                                max="5000"
-                                required
-                        /></label>
-                    </div>
-                </div>
-                <button
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="training"
-                >
-                    <Icon name="Plus" :size="15" />Añadir capacitación
-                </button>
+                    <button
+                        type="button"
+                        class="btn btn-outline btn-sm"
+                        @click="training"
+                    >
+                        <Icon name="Plus" :size="15" />Añadir capacitación
+                    </button>
+                </template>
                 <div
                     v-if="application.vacancy.screening_rules.fields?.length"
                     class="form-section"
@@ -409,7 +423,7 @@ function example(years, topDegree = "maestro") {
             </fieldset>
             <div v-if="editable" class="row wrap form-section">
                 <button class="btn btn-outline" :disabled="form.processing">
-                    Guardar y calcular</button
+                    Guardar y comprobar</button
                 ><button
                     type="submit"
                     value="documents"
@@ -423,17 +437,9 @@ function example(years, topDegree = "maestro") {
                 </button>
             </div>
         </form>
-        <ScreeningSummary
-            :report="report"
-            :show-points="!usesEvaluationRubric"
-        />
-        <p v-if="usesEvaluationRubric" class="footnote">
-            La comisión revisará los sustentos y calificará los rubros externos
-            e internos según la rúbrica.
-        </p>
+        <ScreeningSummary :report="report" />
         <p v-if="form.isDirty" class="notice">
-            Hay cambios sin calcular. Guarda el formulario para actualizar el
-            resultado antes de continuar.
+            Guarda los cambios para comprobar los requisitos antes de continuar.
         </p>
     </section>
 </template>

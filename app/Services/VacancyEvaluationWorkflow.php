@@ -168,11 +168,34 @@ class VacancyEvaluationWorkflow
         return $criteria;
     }
 
-    public static function defaultMeritsFromFormData(Vacancy $vacancy, array $formData): array
+    public static function meritsAfterProfileUpdate(Vacancy $vacancy, array $previous, array $data, array $documentKeys): array
     {
-        if (! self::configured($vacancy)) {
-            return [];
+        $suggestions = self::academicMeritSuggestions($vacancy, $data);
+        if (! array_key_exists('merits', $previous)) {
+            return array_values(array_map(fn (array $entry): array => ['id' => (string) Str::uuid(), ...$entry], $suggestions));
         }
+
+        $previousSuggestions = self::academicMeritSuggestions($vacancy, $previous);
+        $merits = [];
+        foreach ($previous['merits'] as $entry) {
+            $key = $entry['reuse'] ?? null;
+            if ($key && ! in_array($key, $documentKeys, true)) {
+                continue;
+            }
+            if ($key && isset($suggestions[$key], $previousSuggestions[$key])
+                && $entry['criterion'] === $previousSuggestions[$key]['criterion']
+                && $entry['quantity'] === $previousSuggestions[$key]['quantity']
+                && $entry['description'] === $previousSuggestions[$key]['description']) {
+                $entry = [...$entry, ...$suggestions[$key]];
+            }
+            $merits[] = $entry;
+        }
+
+        return $merits;
+    }
+
+    private static function academicMeritSuggestions(Vacancy $vacancy, array $formData): array
+    {
 
         $criteria = self::criteria($vacancy);
         $mapping = [
@@ -189,12 +212,12 @@ class VacancyEvaluationWorkflow
             if (! $criterionKey || ! isset($criteria[$criterionKey]) || empty($credential['id'])) {
                 continue;
             }
-            $merits[] = [
-                'id' => (string) Str::uuid(),
+            $key = 'acad_'.$credential['id'];
+            $merits[$key] = [
                 'criterion' => $criterionKey,
                 'quantity' => 1,
                 'description' => trim(($credential['name'] ?? '').' · '.($credential['institution'] ?? ''), ' ·'),
-                'reuse' => 'acad_'.$credential['id'],
+                'reuse' => $key,
             ];
         }
 

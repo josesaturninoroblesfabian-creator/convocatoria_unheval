@@ -7,6 +7,7 @@ defineProps({
     documents: { type: Object, required: true },
     editable: Boolean,
     uploading: String,
+    uploadError: Object,
     showVerdicts: Boolean,
     requestPath: String,
 });
@@ -24,7 +25,9 @@ function selectFile(event, key) {
         <li
             v-for="requirement in requirements"
             :key="requirement.key"
-            class="upload-row flex flex-wrap items-center justify-between gap-3"
+            :id="editable ? `sustento-${requirement.key}` : undefined"
+            :tabindex="editable ? -1 : undefined"
+            class="upload-row grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
         >
             <div class="row">
                 <span
@@ -39,11 +42,12 @@ function selectFile(event, key) {
                     />
                 </span>
                 <div class="grow min-w-0">
-                    <b>{{ requirement.label }}</b>
+                    <b class="break-words">{{ requirement.label }}</b>
+                    <p v-if="requirement.detail" class="muted break-words">
+                        {{ requirement.detail }}
+                    </p>
                     <small
-                        >{{
-                            requirement.required ? "Obligatorio" : "Opcional"
-                        }}
+                        >{{ requirement.required ? "Obligatorio" : "Opcional" }}
                         ·
                         {{
                             documents[requirement.key]
@@ -100,7 +104,7 @@ function selectFile(event, key) {
             </div>
             <label
                 v-if="editable"
-                class="btn btn-outline btn-sm file-upload"
+                class="btn btn-outline btn-sm file-upload justify-self-start"
                 :class="{ disabled: uploading }"
             >
                 <Icon name="Upload" :size="15" />
@@ -119,6 +123,13 @@ function selectFile(event, key) {
                     @change="selectFile($event, requirement.key)"
                 />
             </label>
+            <p
+                v-if="uploadError?.key === requirement.key"
+                class="text-sm text-red-800 sm:col-span-2"
+                role="alert"
+            >
+                {{ uploadError.message }}
+            </p>
         </li>
     </ul>
 </template>

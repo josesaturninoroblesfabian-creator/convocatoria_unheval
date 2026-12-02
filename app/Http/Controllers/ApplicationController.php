@@ -132,16 +132,18 @@ class ApplicationController extends Controller
             $workflow->assertOpen($call);
             abort_unless($locked->status === 'BORRADOR', 409);
             abort_unless($locked->vacancy->screening_rules['enabled'] ?? false, 409);
+            $previous = $locked->form_data ?? [];
             $data = array_replace(['experience' => [], 'training' => [], 'answers' => []], $request->safe()->only(['degree', 'professional_title', 'bachelor_date', 'credentials', 'experience', 'training', 'answers']));
-            if (! empty($locked->form_data['merits'])) {
-                $data['merits'] = $locked->form_data['merits'];
-            } elseif (VacancyEvaluationWorkflow::configured($locked->vacancy)) {
-                $data['merits'] = VacancyEvaluationWorkflow::defaultMeritsFromFormData($locked->vacancy, $data);
-            }
-            $previousCredentials = array_column($locked->form_data['credentials'] ?? [], null, 'id');
-            $updatedCredentials = array_column($data['credentials'] ?? [], null, 'id');
             $allowedKeys = array_column($locked->vacancy->screening_rules['fields'] ?? [], 'key');
             $data['answers'] = array_intersect_key($data['answers'], array_flip($allowedKeys));
+            $byVacancy = VacancyEvaluationWorkflow::configured($locked->vacancy);
+            if ($byVacancy) {
+                $locked->fill(['form_data' => $data]);
+                $documentKeys = array_column($screening->documents($locked), 'key');
+                $data['merits'] = VacancyEvaluationWorkflow::meritsAfterProfileUpdate($locked->vacancy, $previous, $data, $documentKeys);
+            } elseif (isset($previous['merits'])) {
+                $data['merits'] = $previous['merits'];
+            }
             $details = $request->safe()->only(['statement', 'consent']);
             $updates = ['form_data' => $data];
             if (array_key_exists('statement', $details)) {
@@ -152,16 +154,12 @@ class ApplicationController extends Controller
             }
             $locked->update($updates);
             $report = $screening->assess($locked);
-            $declaredScore = VacancyEvaluationWorkflow::configured($locked->vacancy)
+            $declaredScore = $byVacancy
                 ? array_sum(VacancyEvaluationWorkflow::scores($locked))
                 : ($call->evaluation_template ? null : $report['total']);
             $locked->update(['declared_score' => $declaredScore]);
             $allowedDocuments = array_column($screening->documents($locked), 'key');
-            foreach ($previousCredentials as $id => $credential) {
-                if ($credential != ($updatedCredentials[$id] ?? null)) {
-                    $allowedDocuments = array_diff($allowedDocuments, ['acad_'.$id]);
-                }
-            }
+            $allowedDocuments = array_diff($allowedDocuments, $screening->changedProfileDocumentKeys($previous, $data));
             foreach ($locked->documents()->whereNotIn('requirement_key', $allowedDocuments)->get() as $document) {
                 $path = $document->path;
                 $document->delete();

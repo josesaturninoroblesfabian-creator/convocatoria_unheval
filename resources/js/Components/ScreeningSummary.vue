@@ -3,8 +3,12 @@ import Icon from "./Icon.vue";
 defineProps({
     report: Object,
     verified: Boolean,
-    showPoints: { type: Boolean, default: true },
 });
+function checkLabel(label) {
+    return label.startsWith("Grado académico mínimo:")
+        ? label.replace(/\(acredita Doctor · [\d.,]+ pts\)$/, "(Doctorado)")
+        : label;
+}
 </script>
 <template>
     <section v-if="report?.enabled" class="screening-summary">
@@ -34,7 +38,7 @@ defineProps({
                 El cálculo usa la documentación aceptada en la revisión.
             </template>
             <template v-else>
-                Este cálculo no autentica documentos ni adjudica una plaza.
+                La comisión determina la aptitud al revisar el expediente.
             </template>
         </p>
         <div
@@ -45,7 +49,7 @@ defineProps({
             <Icon
                 :name="check.passed ? 'CheckCircle2' : 'CircleAlert'"
                 :size="17"
-            /><span>{{ check.label }}</span
+            /><span>{{ checkLabel(check.label) }}</span
             ><b>{{ check.passed ? "Cumple" : "Pendiente" }}</b>
         </div>
         <div class="screening-metrics">
@@ -61,20 +65,6 @@ defineProps({
                         : "Capacitación declarada"
                 }}</small
                 ><b>{{ report.training_hours }} horas</b>
-            </div>
-            <div v-if="showPoints">
-                <small>Puntaje preliminar</small
-                ><b>{{ Number(report.total).toFixed(3) }}</b
-                ><small
-                    >Formación {{ report.academic_points }} + experiencia
-                    {{ report.experience_points }} + capacitación
-                    {{ report.training_points }}</small
-                >
-            </div>
-            <div v-else-if="report.academic_points > 0">
-                <small>Formación profesional (Anexo 01)</small
-                ><b>{{ Number(report.academic_points).toFixed(3) }} pts</b
-                ><small>Grado mayor + título profesional</small>
             </div>
         </div>
     </section>

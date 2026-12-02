@@ -28,6 +28,22 @@ const props = defineProps({
 const usesCredentials = computed(
     () => !!props.screening?.rules?.academic_credentials,
 );
+const aptitudeGroups = computed(() =>
+    [
+        {
+            title: "Fólder A · Documentos y declaraciones",
+            items: props.documentRequirements.filter(
+                (requirement) => requirement.section === "administrativos",
+            ),
+        },
+        {
+            title: "Fólder B · Sustentos del perfil",
+            items: props.documentRequirements.filter(
+                (requirement) => requirement.section !== "administrativos",
+            ),
+        },
+    ].filter((group) => group.items.length),
+);
 const selected = ref(props.application.documents[0]?.id);
 const eligibility = useForm({
     notes: "",
@@ -236,14 +252,10 @@ function submitResolve() {
                 >Ir a la etapa actual</a
             >
         </div>
-        <ScreeningSummary
-            :report="screening"
-            :show-points="!evaluationTemplate"
-        />
+        <ScreeningSummary :report="screening" />
         <ScreeningSummary
             v-if="verifiedScreening"
             :report="verifiedScreening"
-            :show-points="!evaluationTemplate"
             verified
         />
         <section v-if="hasStructuredFormData" class="panel">
@@ -426,66 +438,77 @@ function submitResolve() {
                     >
                         Marcar todos los sustentos como Cumple
                     </button>
-                    <div
-                        v-for="r in documentRequirements"
-                        :key="r.key"
-                        class="eligibility-item"
+                    <section
+                        v-for="group in aptitudeGroups"
+                        :key="group.title"
+                        class="form-section"
                     >
-                        <b>{{ r.label }}</b
-                        ><small>{{
-                            r.required_for_aptitude === false
-                                ? "Sustento académico"
-                                : r.required
-                                  ? "Obligatorio"
-                                  : "Opcional"
-                        }}</small
-                        ><template
-                            v-for="d in application.documents.filter(
-                                (d) => d.requirement_key === r.key,
-                            )"
-                            :key="d.id"
-                            ><button
-                                type="button"
-                                class="text-link"
-                                @click="selected = d.id"
-                            >
-                                Ver sustento
-                                <Icon name="Eye" :size="14" /></button
-                            ><select
-                                v-model="eligibility.documents[d.id]"
-                                required
-                                :disabled="!canWrite"
-                                :aria-label="'Veredicto: ' + r.label"
-                            >
-                                <option value="" disabled>
-                                    Selecciona el resultado
-                                </option>
-                                <option value="CUMPLE">Cumple</option>
-                                <option value="NO_CUMPLE">No cumple</option>
-                            </select>
-                            <label
-                                v-if="
-                                    eligibility.documents[d.id] === 'NO_CUMPLE'
-                                "
-                            >
-                                Observación del documento (opcional)
-                                <textarea
-                                    v-model="eligibility.document_notes[d.id]"
-                                    maxlength="3000"
-                                    rows="2"
-                                    :disabled="!canWrite"
-                                ></textarea>
-                            </label> </template
-                        ><span
-                            v-if="
-                                !application.documents.some(
-                                    (d) => d.requirement_key === r.key,
-                                )
-                            "
-                            class="muted"
-                            >Sin archivo adjunto</span
+                        <h3>{{ group.title }}</h3>
+                        <div
+                            v-for="r in group.items"
+                            :key="r.key"
+                            class="eligibility-item"
                         >
-                    </div>
+                            <b>{{ r.label }}</b>
+                            <p v-if="r.detail" class="muted">{{ r.detail }}</p>
+                            <small>{{
+                                r.required_for_aptitude === false
+                                    ? "Sustento del perfil"
+                                    : r.required
+                                      ? "Obligatorio"
+                                      : "Opcional"
+                            }}</small
+                            ><template
+                                v-for="d in application.documents.filter(
+                                    (d) => d.requirement_key === r.key,
+                                )"
+                                :key="d.id"
+                                ><button
+                                    type="button"
+                                    class="text-link"
+                                    @click="selected = d.id"
+                                >
+                                    Ver sustento
+                                    <Icon name="Eye" :size="14" /></button
+                                ><select
+                                    v-model="eligibility.documents[d.id]"
+                                    required
+                                    :disabled="!canWrite"
+                                    :aria-label="'Veredicto: ' + r.label"
+                                >
+                                    <option value="" disabled>
+                                        Selecciona el resultado
+                                    </option>
+                                    <option value="CUMPLE">Cumple</option>
+                                    <option value="NO_CUMPLE">No cumple</option>
+                                </select>
+                                <label
+                                    v-if="
+                                        eligibility.documents[d.id] ===
+                                        'NO_CUMPLE'
+                                    "
+                                >
+                                    Observación del documento (opcional)
+                                    <textarea
+                                        v-model="
+                                            eligibility.document_notes[d.id]
+                                        "
+                                        maxlength="3000"
+                                        rows="2"
+                                        :disabled="!canWrite"
+                                    ></textarea>
+                                </label> </template
+                            ><span
+                                v-if="
+                                    !application.documents.some(
+                                        (d) => d.requirement_key === r.key,
+                                    )
+                                "
+                                class="muted"
+                                >Sin archivo adjunto</span
+                            >
+                        </div>
+                    </section>
                     <label v-if="usesCredentials">
                         ¿Las credenciales acreditadas cumplen el perfil
                         académico de la plaza?

@@ -280,7 +280,7 @@ const syllabusCourses = computed(() =>
     (props.vacancy?.courses ?? []).map((course, index) => ({
         key: `${syllabusKey}_curso_${index + 1}`,
         label: `Sílabo · ${course.code} · ${course.name}`,
-        required: false,
+        required: true,
     })),
 );
 const canLoadSyllabusCourses = computed(
@@ -301,7 +301,7 @@ function addSyllabus() {
     aptitude.requirements.push({
         key: syllabusKey,
         label: "Sílabo o planeación didáctica",
-        required: false,
+        required: true,
     });
 }
 function loadFolderABase() {
@@ -1174,13 +1174,13 @@ function removeDocument() {
                     </h3>
                 </div>
                 <p v-if="step.syllabus" class="muted">
-                    Con ambas rúbricas guardadas, el postulante puede declarar
-                    sus méritos aquí. Elige un criterio de Aspectos externos
-                    para cada mérito y adjunta o reutiliza su sustento.
+                    Los datos del perfil aparecen aquí con su botón para
+                    adjuntar el sustento. Los méritos toman sus criterios de
+                    Aspectos externos cuando se guardan ambas rúbricas.
                 </p>
                 <p v-else class="muted">
-                    Configura los documentos y declaraciones que revisará el
-                    jurado para determinar la aptitud.
+                    Configura cada documento y declaración por separado para que
+                    el postulante adjunte su PDF y el jurado lo pueda revisar.
                 </p>
                 <div
                     v-for="group in step.groups"

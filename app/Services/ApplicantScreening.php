@@ -27,19 +27,27 @@ class ApplicantScreening
         return $this->calculate($application->form_data ?? [], $rules, $cutoff);
     }
 
-    public function verifiedAcademicReport(Application $application): ?array
+    public function verifiedProfileReport(Application $application): ?array
     {
         $report = $this->assess($application);
-        if (! ($report['rules']['academic_credentials'] ?? false)) {
+        $usesCredentials = $report['rules']['academic_credentials'] ?? false;
+        $byVacancy = VacancyEvaluationWorkflow::configured($application->vacancy);
+        if (! $report['enabled'] || (! $usesCredentials && ! $byVacancy)) {
             return null;
         }
 
         $verifiedKeys = $application->documents->where('review_status', 'CUMPLE')->pluck('requirement_key')->all();
         $data = $application->form_data ?? [];
-        $data['credentials'] = array_values(array_filter(
-            $data['credentials'] ?? [],
-            fn (array $credential): bool => in_array('acad_'.$credential['id'], $verifiedKeys, true),
-        ));
+        $prefixes = $usesCredentials ? ['credentials' => 'acad_'] : [];
+        if ($byVacancy) {
+            $prefixes += ['experience' => 'exp_', 'training' => 'cap_'];
+        }
+        foreach ($prefixes as $field => $prefix) {
+            $data[$field] = array_values(array_filter(
+                $data[$field] ?? [],
+                fn (array $entry): bool => in_array($prefix.$entry['id'], $verifiedKeys, true),
+            ));
+        }
 
         return $this->calculate($data, $report['rules'], CarbonImmutable::parse($report['cutoff']));
     }
@@ -65,7 +73,7 @@ class ApplicantScreening
         $requiredDegree = $rules['minimum_degree'];
         $requiredLevel = self::DEGREES[$requiredDegree] ?? 1;
         $doctorNote = $degreeLevel === self::CREDENTIAL_LEVELS['doctor'] && $degreeLevel > $requiredLevel
-            ? ' (acredita Doctor · '.($rules['degree_points']['doctor'] ?? 8).' pts)'
+            ? ' (Doctorado)'
             : '';
         $checks[] = ['label' => 'Grado académico mínimo: '.$this->degreeLabel($requiredDegree).$doctorNote, 'passed' => $degreeLevel >= $requiredLevel];
         $bachelor = $bachelorDate ? CarbonImmutable::parse($bachelorDate)->startOfDay() : null;
@@ -185,7 +193,8 @@ class ApplicantScreening
                 foreach ($data['credentials'] ?? [] as $credential) {
                     $requirements[] = [
                         'key' => 'acad_'.$credential['id'],
-                        'label' => $this->degreeLabel($credential['kind']).': '.$credential['name'].' · '.$credential['institution'],
+                        'label' => $credential['name'],
+                        'detail' => $this->degreeLabel($credential['kind']).' · '.$credential['institution'].' · '.$credential['awarded_at'],
                         'required' => true,
                         'required_for_aptitude' => false,
                     ];
@@ -201,19 +210,43 @@ class ApplicantScreening
                 if ($application->vacancy->screening_rules['count_from_bachelor'] && ! in_array('bachiller', $keys, true)) {
                     $requirements[] = ['key' => 'bachiller', 'label' => 'Grado de bachiller con fecha de obtención', 'required' => true];
                 }
+                $details = [
+                    'titulo' => $data['professional_title'] ?? null,
+                    'grado' => isset($data['degree']) ? $this->degreeLabel($data['degree']) : null,
+                    'bachiller' => $data['bachelor_date'] ?? null,
+                ];
+                foreach ($requirements as &$requirement) {
+                    if (! empty($details[$requirement['key']])) {
+                        $requirement['detail'] = $details[$requirement['key']];
+                    }
+                }
+                unset($requirement);
             }
             if (! empty($data['experience'])) {
                 $requirements = array_values(array_filter($requirements, fn ($item) => $item['key'] !== 'experiencia'));
             }
             foreach ($data['experience'] ?? [] as $period) {
-                $requirements[] = ['key' => 'exp_'.$period['id'], 'label' => 'Sustento de experiencia: '.$period['institution'].' · '.$period['start_date'].' a '.($period['end_date'] ?? 'la actualidad'), 'required' => true];
+                $requirements[] = [
+                    'key' => 'exp_'.$period['id'],
+                    'label' => $period['position'].' · '.$period['institution'],
+                    'detail' => $period['start_date'].' a '.($period['end_date'] ?? 'la actualidad'),
+                    'required' => true,
+                    'required_for_aptitude' => ! $byVacancy,
+                ];
             }
             foreach ($data['training'] ?? [] as $course) {
-                $requirements[] = ['key' => 'cap_'.$course['id'], 'label' => 'Certificado: '.$course['name'].' · '.$course['hours'].' horas', 'required' => true];
+                $requirements[] = [
+                    'key' => 'cap_'.$course['id'],
+                    'label' => $course['name'],
+                    'detail' => $course['institution'].' · '.$course['hours'].' horas · '.$course['date'],
+                    'required' => true,
+                    'required_for_aptitude' => ! $byVacancy,
+                ];
             }
             foreach ($application->vacancy->screening_rules['fields'] ?? [] as $field) {
-                if (($field['requires_document'] ?? false) && ($data['answers'][$field['key']] ?? '') !== '') {
-                    $requirements[] = ['key' => 'campo_'.$field['key'], 'label' => 'Sustento: '.$field['label'], 'required' => true];
+                $answer = $data['answers'][$field['key']] ?? '';
+                if (($field['requires_document'] ?? false) && $answer !== '') {
+                    $requirements[] = ['key' => 'campo_'.$field['key'], 'label' => $field['label'], 'detail' => (string) $answer, 'required' => true];
                 }
             }
         }
@@ -234,6 +267,31 @@ class ApplicantScreening
     public static function isSyllabus(string $key): bool
     {
         return in_array($key, ['silabo', 'silabo_interno'], true) || str_starts_with($key, 'silabo_interno_');
+    }
+
+    public function changedProfileDocumentKeys(array $previous, array $current): array
+    {
+        $changed = [];
+        foreach (['credentials' => 'acad_', 'experience' => 'exp_', 'training' => 'cap_'] as $field => $prefix) {
+            $currentEntries = array_column($current[$field] ?? [], null, 'id');
+            foreach ($previous[$field] ?? [] as $entry) {
+                if ($entry != ($currentEntries[$entry['id']] ?? null)) {
+                    $changed[] = $prefix.$entry['id'];
+                }
+            }
+        }
+        foreach (['professional_title' => 'titulo', 'degree' => 'grado', 'bachelor_date' => 'bachiller'] as $field => $key) {
+            if (isset($previous[$field]) && $previous[$field] !== ($current[$field] ?? null)) {
+                $changed[] = $key;
+            }
+        }
+        foreach ($previous['answers'] ?? [] as $key => $value) {
+            if ($value != ($current['answers'][$key] ?? null)) {
+                $changed[] = 'campo_'.$key;
+            }
+        }
+
+        return $changed;
     }
 
     public static function documentSection(string $key): string

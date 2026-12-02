@@ -80,6 +80,11 @@ const groupedDocuments = computed(() =>
         ]),
     ),
 );
+const requirementsByKey = computed(() =>
+    Object.fromEntries(
+        props.documentRequirements.map((item) => [item.key, item]),
+    ),
+);
 const missingFolderA = computed(() =>
     groupedDocuments.value.administrativos.filter(
         (requirement) =>
@@ -207,11 +212,25 @@ watch(
     },
 );
 const upload = useForm({ requirement_key: "", file: null });
+const uploadError = computed(() =>
+    upload.errors.file
+        ? {
+              key: upload.requirement_key,
+              message: upload.errors.file,
+          }
+        : null,
+);
 const send = useForm({
     statement: props.application.statement ?? "",
     consent: Boolean(props.application.consented_at),
     confirm: false,
 });
+const applicationErrors = computed(() => ({
+    ...Object.fromEntries(
+        Object.entries(upload.errors).filter(([key]) => key !== "file"),
+    ),
+    ...send.errors,
+}));
 const processing = computed(
     () => upload.processing || merits.processing || send.processing,
 );
@@ -253,6 +272,13 @@ function navigate(target) {
     if (target > maxStep.value || processing.value) return;
     step.value = target;
     focusStep();
+}
+async function locateDocument(key) {
+    const section = requirementsByKey.value[key]?.section;
+    if (!section) return;
+    navigate(sections[section].step);
+    await nextTick();
+    document.getElementById(`sustento-${key}`)?.focus();
 }
 function addMerit() {
     merits.merits.push({
@@ -352,7 +378,7 @@ const finalStatus = {
 
         <div class="detail-grid application-grid">
             <div class="min-w-0">
-                <Errors :errors="{ ...upload.errors, ...send.errors }" />
+                <Errors :errors="applicationErrors" />
 
                 <section v-if="application.submitted_at" class="panel">
                     <div class="panel-heading">
@@ -769,12 +795,22 @@ const finalStatus = {
                         Actualizar mis datos
                         <Icon name="ArrowUpRight" :size="15" />
                     </Link>
+                    <details
+                        v-if="application.vacancy.professional_profile"
+                        class="entry-card"
+                    >
+                        <summary>
+                            Consultar el perfil solicitado para la plaza
+                        </summary>
+                        <p class="mt-2 whitespace-pre-line">
+                            {{ application.vacancy.professional_profile }}
+                        </p>
+                    </details>
                     <StructuredApplicationForm
                         v-if="screening.enabled"
                         v-show="contactComplete || !editable"
                         :application="application"
                         :report="screening"
-                        :uses-vacancy-rubric="Boolean(evaluationStatus)"
                         :profile-credentials="profileCredentials"
                         :editable="editable"
                         @dirty="profileDirty = $event"
@@ -816,6 +852,7 @@ const finalStatus = {
                             upload.processing ? upload.requirement_key : ''
                         "
                         :request-path="path + '/solicitud'"
+                        :upload-error="uploadError"
                         @select-file="selectFile"
                     />
                     <div class="row between wrap form-section">
@@ -872,13 +909,36 @@ const finalStatus = {
                     >
                         <h3>Sustentos del perfil declarado</h3>
                         <p>
-                            Adjunta un PDF de hasta 5 MB por sustento. Puedes
-                            reutilizarlo al registrar un mérito.
+                            Aquí aparecen los datos que guardaste en Datos y
+                            perfil. Adjunta un PDF de hasta 5 MB junto a cada
+                            registro. Puedes vincular ese mismo archivo a un
+                            mérito.
                         </p>
+                        <button
+                            v-if="editable && screening.enabled"
+                            type="button"
+                            class="text-link"
+                            @click="navigate(1)"
+                        >
+                            Corregir datos declarados
+                        </button>
+                        <small
+                            v-if="
+                                editable &&
+                                groupedDocuments.curriculo.some(
+                                    (item) => documents[item.key],
+                                )
+                            "
+                            class="muted block"
+                        >
+                            Si corriges un dato sustentado, vuelve a adjuntar su
+                            PDF.
+                        </small>
                         <ApplicationDocuments
                             :requirements="groupedDocuments.curriculo"
                             :documents="documents"
                             :editable="editable"
+                            :upload-error="uploadError"
                             :uploading="
                                 upload.processing ? upload.requirement_key : ''
                             "
@@ -896,6 +956,32 @@ const finalStatus = {
                                 lista. Si necesita un archivo propio, adjúntalo
                                 en el índice que aparece después de guardar.
                             </p>
+                            <details class="entry-card">
+                                <summary>
+                                    Consultar rubros y puntajes de la plaza
+                                </summary>
+                                <details
+                                    v-for="group in groupedMeritCriteria"
+                                    :key="group.key"
+                                    class="mt-3"
+                                >
+                                    <summary>
+                                        {{ group.name }} · Máx.
+                                        {{ group.max }} puntos
+                                    </summary>
+                                    <ul class="mt-2 list-disc space-y-1 pl-5">
+                                        <li
+                                            v-for="criterion in group.items"
+                                            :key="criterion.key"
+                                        >
+                                            {{ criterion.name }} ·
+                                            {{ criterion.points }} puntos ({{
+                                                criterion.unit
+                                            }})
+                                        </li>
+                                    </ul>
+                                </details>
+                            </details>
                             <Errors :errors="merits.errors" />
                             <fieldset :disabled="processing">
                                 <div
@@ -1040,6 +1126,7 @@ const finalStatus = {
                                     "
                                     :documents="documents"
                                     :editable="editable && !merits.isDirty"
+                                    :upload-error="uploadError"
                                     :uploading="
                                         upload.processing
                                             ? upload.requirement_key
@@ -1063,10 +1150,24 @@ const finalStatus = {
                                     {{ documents[entry.document_key].name }}
                                     <Icon name="ExternalLink" :size="13" />
                                 </a>
-                                <p v-else class="muted">
-                                    Sustento vinculado pendiente. Cárgalo en su
-                                    sección o selecciona un PDF propio.
-                                </p>
+                                <div v-else class="muted">
+                                    Sustento vinculado pendiente.
+                                    <button
+                                        v-if="
+                                            editable &&
+                                            requirementsByKey[
+                                                entry.document_key
+                                            ]
+                                        "
+                                        type="button"
+                                        class="text-link"
+                                        @click="
+                                            locateDocument(entry.document_key)
+                                        "
+                                    >
+                                        Ir al documento para adjuntar el PDF
+                                    </button>
+                                </div>
                             </div>
                         </template>
                     </section>
@@ -1091,6 +1192,7 @@ const finalStatus = {
                             :requirements="groupedDocuments.internos"
                             :documents="documents"
                             :editable="editable"
+                            :upload-error="uploadError"
                             :uploading="
                                 upload.processing ? upload.requirement_key : ''
                             "
