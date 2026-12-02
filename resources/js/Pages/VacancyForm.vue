@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Link, useForm } from "@inertiajs/vue3";
 import AppLayout from "../Layouts/AppLayout.vue";
 import Errors from "../Components/Errors.vue";
@@ -136,6 +136,11 @@ function addNotice() {
     selectedNotice.value = "";
 }
 const attachment = useForm({ name: "", file: null });
+const addingDocument = ref(false);
+const documentName = ref(null);
+const showAttachmentForm = computed(
+    () => props.vacancy?.public_documents.length === 0 || addingDocument.value,
+);
 const step = ref(1);
 const totalSteps = 4;
 const stepTitles = [
@@ -189,6 +194,24 @@ const isSyllabus = (key) =>
     key === "silabo" ||
     key === syllabusKey ||
     key.startsWith(`${syllabusKey}_`);
+const documentGroups = computed(() => {
+    const entries = aptitude.requirements.map((item, index) => ({
+        item,
+        index,
+    }));
+    return [
+        {
+            title: "Fólder A · Documentos de aptitud",
+            syllabus: false,
+            entries: entries.filter(({ item }) => !isSyllabus(item.key)),
+        },
+        {
+            title: "Sílabos para aspectos internos",
+            syllabus: true,
+            entries: entries.filter(({ item }) => isSyllabus(item.key)),
+        },
+    ];
+});
 const hasSyllabus = computed(() =>
     aptitude.requirements.some((item) => isSyllabus(item.key)),
 );
@@ -332,11 +355,19 @@ function save() {
 function attach() {
     attachment.post(url(vacancyPath.value + "/documentos"), {
         preserveScroll: true,
-        onSuccess: () => {
-            attachment.reset();
-            if (fileInput.value) fileInput.value.value = "";
-        },
+        onSuccess: resetAttachment,
     });
+}
+
+function addDocument() {
+    addingDocument.value = true;
+    nextTick(() => documentName.value?.focus());
+}
+
+function resetAttachment() {
+    attachment.resetAndClearErrors();
+    if (fileInput.value) fileInput.value.value = "";
+    addingDocument.value = false;
 }
 
 function removeDocument() {
@@ -913,7 +944,7 @@ function removeDocument() {
         <section id="documentos" class="panel">
             <div class="panel-heading">
                 <Icon name="FileText" />
-                <h2>5. Bases y otros documentos</h2>
+                <h2>5. Bases y documentos de consulta</h2>
             </div>
             <p v-if="!vacancy" class="muted">
                 Guarda la ficha para adjuntar aquí las bases, anexos y
@@ -946,16 +977,21 @@ function removeDocument() {
                     </button>
                 </div>
                 <form
-                    v-if="vacancy.public_documents.length < 10"
+                    v-if="
+                        vacancy.public_documents.length < 10 &&
+                        showAttachmentForm
+                    "
                     @submit.prevent="attach"
                 >
                     <Errors :errors="attachment.errors" />
-                    <div class="form-grid">
+                    <div class="attachment-row">
                         <label
                             >Nombre visible
                             <input
+                                ref="documentName"
                                 v-model="attachment.name"
                                 required
+                                :disabled="attachment.processing"
                                 maxlength="150"
                                 placeholder="Ej. Bases de la plaza"
                         /></label>
@@ -966,24 +1002,53 @@ function removeDocument() {
                                 type="file"
                                 accept="application/pdf,.pdf"
                                 required
+                                :disabled="attachment.processing"
                                 @change="
                                     attachment.file =
                                         $event.target.files[0] ?? null
                                 "
                         /></label>
+                        <button
+                            type="submit"
+                            class="btn btn-primary"
+                            :disabled="
+                                attachment.processing || !attachment.file
+                            "
+                        >
+                            <Icon name="Upload" :size="17" />
+                            {{
+                                attachment.processing
+                                    ? "Adjuntando…"
+                                    : "Adjuntar documento"
+                            }}
+                        </button>
                     </div>
                     <button
-                        class="btn btn-outline"
-                        :disabled="attachment.processing || !attachment.file"
+                        v-if="addingDocument"
+                        type="button"
+                        class="text-link"
+                        :disabled="attachment.processing"
+                        @click="resetAttachment"
                     >
-                        <Icon name="Upload" :size="17" />
-                        {{
-                            attachment.processing
-                                ? "Adjuntando…"
-                                : "Adjuntar PDF"
-                        }}
+                        Cancelar
                     </button>
                 </form>
+                <div
+                    v-if="
+                        vacancy.public_documents.length > 0 &&
+                        vacancy.public_documents.length < 10 &&
+                        !showAttachmentForm
+                    "
+                    class="attachment-actions"
+                >
+                    <button
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addDocument"
+                    >
+                        <Icon name="Plus" :size="17" /> Agregar otros documentos
+                    </button>
+                </div>
             </template>
         </section>
 
@@ -996,99 +1061,114 @@ function removeDocument() {
                 })
             "
         >
-            <h2>Perfil mínimo y documentos de postulación</h2>
-            <p class="muted">
-                Configura el filtro automático de requisitos mínimos del perfil
-                (grado académico, años desde el bachiller, colegiatura) y los
-                documentos del Fólder A de esta plaza. Los méritos se declaran
-                aparte según la rúbrica.
-            </p>
+            <h2>Requisitos y documentos de postulación</h2>
             <Errors :errors="aptitude.errors" />
-            <ScreeningEditor v-model="aptitude.screening_rules" />
-            <h3 class="form-section">Fólder A y sílabos del Fólder B</h3>
-            <p class="muted">
-                La lista de referencia proviene de la guía de nombramiento.
-                Ajusta los documentos obligatorios según las bases de esta
-                plaza.
-            </p>
-            <div
-                v-for="(item, index) in aptitude.requirements"
-                :key="item.key"
-                class="entry-card"
+            <section class="form-section">
+                <h3>Requisitos mínimos</h3>
+                <p class="muted">
+                    Define qué comprobará el sistema en Datos y perfil, como el
+                    grado mínimo y la experiencia.
+                </p>
+                <ScreeningEditor v-model="aptitude.screening_rules" />
+            </section>
+            <section
+                v-for="group in documentGroups"
+                :key="group.title"
+                class="form-section"
             >
-                <label
-                    >Documento o declaración<input
-                        v-model="item.label"
-                        required
-                        maxlength="1000"
-                /></label>
-                <label class="check-label"
-                    ><input
-                        v-model="item.required"
-                        type="checkbox"
-                        :disabled="item.key === bonusKey"
-                    />
-                    Obligatorio</label
+                <h3>{{ group.title }}</h3>
+                <p v-if="group.syllabus" class="muted">
+                    Elige un sílabo general o uno por cada curso de la plaza. El
+                    postulante los adjunta con su expediente para la evaluación
+                    interna.
+                </p>
+                <p v-else class="muted">
+                    Añade los documentos y declaraciones que exige la plaza o
+                    carga una lista de referencia para ajustarla.
+                </p>
+                <div
+                    v-for="{ item, index } in group.entries"
+                    :key="item.key"
+                    class="entry-card"
                 >
-                <button
-                    type="button"
-                    class="text-link"
-                    @click="aptitude.requirements.splice(index, 1)"
-                >
-                    Quitar
-                </button>
-            </div>
-            <div class="row wrap">
-                <button
-                    v-if="aptitude.requirements.length < maxRequirements"
-                    type="button"
-                    class="btn btn-outline"
-                    @click="addRequirement()"
-                >
-                    Añadir sustento
-                </button>
-                <button
-                    v-if="aptitude.requirements.length < maxRequirements"
-                    type="button"
-                    class="btn btn-outline"
-                    @click="loadFolderABase"
-                >
-                    Cargar Fólder A base
-                </button>
-                <button
-                    v-if="
-                        aptitude.requirements.length < maxRequirements &&
-                        !aptitude.requirements.some(
-                            (item) => item.key === bonusKey,
-                        )
-                    "
-                    type="button"
-                    class="btn btn-outline"
-                    @click="addRequirement(true)"
-                >
-                    Añadir sustento opcional de bonificación
-                </button>
-                <button
-                    v-if="
-                        aptitude.requirements.length < maxRequirements &&
-                        !hasSyllabus
-                    "
-                    type="button"
-                    class="btn btn-outline"
-                    @click="addSyllabus"
-                >
-                    Añadir sílabo para internos
-                </button>
-                <button
-                    v-if="canLoadSyllabusCourses"
-                    type="button"
-                    class="btn btn-outline"
-                    @click="aptitude.requirements.push(...syllabusCourses)"
-                >
-                    Añadir sílabos por curso
-                </button>
+                    <label
+                        >Documento o declaración<input
+                            v-model="item.label"
+                            required
+                            maxlength="1000"
+                    /></label>
+                    <label class="check-label"
+                        ><input
+                            v-model="item.required"
+                            type="checkbox"
+                            :disabled="item.key === bonusKey"
+                        />
+                        Obligatorio</label
+                    >
+                    <button
+                        type="button"
+                        class="text-link"
+                        @click="aptitude.requirements.splice(index, 1)"
+                    >
+                        Quitar
+                    </button>
+                </div>
+                <div v-if="!group.syllabus" class="row wrap">
+                    <button
+                        v-if="aptitude.requirements.length < maxRequirements"
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addRequirement()"
+                    >
+                        Añadir sustento
+                    </button>
+                    <button
+                        v-if="aptitude.requirements.length < maxRequirements"
+                        type="button"
+                        class="btn btn-outline"
+                        @click="loadFolderABase"
+                    >
+                        Cargar Fólder A base
+                    </button>
+                    <button
+                        v-if="
+                            aptitude.requirements.length < maxRequirements &&
+                            !aptitude.requirements.some(
+                                (item) => item.key === bonusKey,
+                            )
+                        "
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addRequirement(true)"
+                    >
+                        Añadir sustento opcional de bonificación
+                    </button>
+                </div>
+                <div v-else class="row wrap">
+                    <button
+                        v-if="
+                            aptitude.requirements.length < maxRequirements &&
+                            !hasSyllabus
+                        "
+                        type="button"
+                        class="btn btn-outline"
+                        @click="addSyllabus"
+                    >
+                        Añadir sílabo general
+                    </button>
+                    <button
+                        v-if="canLoadSyllabusCourses"
+                        type="button"
+                        class="btn btn-outline"
+                        @click="aptitude.requirements.push(...syllabusCourses)"
+                    >
+                        Añadir sílabos por curso
+                    </button>
+                </div>
+            </section>
+            <div class="row end">
                 <button class="btn btn-primary" :disabled="aptitude.processing">
-                    Guardar sustentos
+                    Guardar requisitos y documentos
                 </button>
             </div>
         </form>
@@ -1163,3 +1243,39 @@ function removeDocument() {
         </div>
     </AppLayout>
 </template>
+
+<style scoped>
+.attachment-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 16px;
+}
+
+.attachment-row > label {
+    margin-bottom: 0;
+}
+
+.attachment-row input[type="file"] {
+    display: block;
+    min-width: 0;
+    width: 100%;
+    padding: 8px;
+    border: 1px solid var(--border, #d5e0eb);
+    border-radius: 7px;
+}
+
+.attachment-actions {
+    margin-top: 16px;
+}
+
+@media (max-width: 760px) {
+    .attachment-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .attachment-row > button {
+        justify-self: start;
+    }
+}
+</style>
