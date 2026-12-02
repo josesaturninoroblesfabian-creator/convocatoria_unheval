@@ -15,6 +15,7 @@ const props = defineProps({
     application: Object,
     report: Object,
     editable: Boolean,
+    usesVacancyRubric: Boolean,
     profileCredentials: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["continue", "dirty"]);
@@ -22,8 +23,9 @@ const initial = props.application.form_data || {};
 const usesCredentials = computed(
     () => !!props.report?.rules?.academic_credentials,
 );
-const usesAppointmentTemplate = computed(
+const usesEvaluationRubric = computed(
     () =>
+        props.usesVacancyRubric ||
         props.application.recruitment_call.evaluation_mode ===
         "nombramiento_referencia",
 );
@@ -423,11 +425,11 @@ function example(years, topDegree = "maestro") {
         </form>
         <ScreeningSummary
             :report="report"
-            :show-points="!usesAppointmentTemplate"
+            :show-points="!usesEvaluationRubric"
         />
-        <p v-if="usesAppointmentTemplate" class="footnote">
+        <p v-if="usesEvaluationRubric" class="footnote">
             La comisión revisará los sustentos y calificará los rubros externos
-            e internos según la plantilla de evaluación de esta convocatoria.
+            e internos según la rúbrica.
         </p>
         <p v-if="form.isDirty" class="notice">
             Hay cambios sin calcular. Guarda el formulario para actualizar el

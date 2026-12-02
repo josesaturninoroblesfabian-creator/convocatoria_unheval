@@ -1,8 +1,11 @@
 <script setup>
-import { computed } from "vue";
-import { additionalAcademicPoints } from "../lib/screening";
+import { computed, reactive, ref } from "vue";
+import { screeningRecordId } from "../lib/screening";
 
+defineProps({ usesLegacyScreeningScores: Boolean });
 const model = defineModel({ required: true });
+const additionalRequirements = ref(null);
+const optionText = reactive(new Map());
 const pointLabels = computed(() => ({
     titulo: "Puntos por título profesional",
     ...(model.value.academic_credentials
@@ -14,17 +17,9 @@ const pointLabels = computed(() => ({
         ? { segunda_especialidad: "Puntos por segunda especialidad admitida" }
         : {}),
 }));
-function initializeAcademicPoints() {
-    if (model.value.academic_credentials) {
-        model.value.degree_points = {
-            ...additionalAcademicPoints,
-            ...model.value.degree_points,
-        };
-    }
-}
-function addField() {
+function addRequirement() {
     model.value.fields.push({
-        key: "campo_" + (model.value.fields.length + 1),
+        key: screeningRecordId().replaceAll("-", "").slice(0, 30),
         label: "",
         type: "text",
         required: true,
@@ -33,8 +28,11 @@ function addField() {
         requires_document: true,
     });
 }
-function addColegiaturaField() {
-    if (model.value.fields.some((f) => f.key === "colegiatura")) return;
+const hasColegiatura = computed(() =>
+    model.value.fields.some((field) => field.key === "colegiatura"),
+);
+function requireColegiatura() {
+    if (hasColegiatura.value) return;
     model.value.fields.push({
         key: "colegiatura",
         label: "Colegiatura profesional vigente y habilitada",
@@ -44,25 +42,38 @@ function addColegiaturaField() {
         expected_value: "Sí, habilitado",
         requires_document: true,
     });
+    additionalRequirements.value.open = true;
+}
+function updateOptions(field, value) {
+    optionText.set(field.key, value);
+    field.options = value
+        .split(",")
+        .map((option) => option.trim())
+        .filter(Boolean);
+}
+function removeRequirement(index) {
+    optionText.delete(model.value.fields[index].key);
+    model.value.fields.splice(index, 1);
 }
 </script>
 <template>
     <div class="screening-editor">
-        <label class="check-label"
-            ><input type="checkbox" v-model="model.enabled" />Usar formulario
-            estructurado con comprobación de requisitos</label
-        ><template v-if="model.enabled"
-            ><div class="notice">
-                Configura lo que indican las bases de esta plaza. Las reglas se
-                bloquearán al publicar. Los puntajes son preliminares y
-                requieren validación documental.
-            </div>
+        <label class="check-label">
+            <input
+                type="checkbox"
+                v-model="model.enabled"
+                aria-describedby="screening-purpose"
+            />
+            Comprobar requisitos mínimos durante la postulación
+        </label>
+        <p id="screening-purpose" class="muted">
+            Al activar esta opción, el sistema comprueba lo declarado en Datos y
+            perfil antes de continuar al Fólder A. El jurado confirma el
+            cumplimiento al revisar los documentos de aptitud.
+        </p>
+        <template v-if="model.enabled">
             <label class="check-label">
-                <input
-                    type="checkbox"
-                    v-model="model.academic_credentials"
-                    @change="initializeAcademicPoints"
-                />
+                <input type="checkbox" v-model="model.academic_credentials" />
                 Registrar grados y títulos por separado
             </label>
             <label v-if="model.academic_credentials" class="check-label">
@@ -117,141 +128,159 @@ function addColegiaturaField() {
                 />Contar únicamente experiencia posterior a la obtención del
                 bachiller</label
             >
-            <h3 class="form-section">Puntajes preliminares configurables</h3>
-            <div class="form-grid">
-                <label v-for="(title, key) in pointLabels" :key="key"
-                    >{{ title
-                    }}<input
-                        v-model.number="model.degree_points[key]"
-                        type="number"
-                        step="0.001"
-                        min="0"
-                        max="100"
-                        required /></label
-                ><label
-                    >Puntos por año completo<input
-                        v-model.number="model.experience_points_per_year"
-                        type="number"
-                        step="0.001"
-                        min="0"
-                        max="100"
-                        required /></label
-                ><label
-                    >Tope de puntos por experiencia<input
-                        v-model.number="model.experience_cap"
-                        type="number"
-                        step="0.001"
-                        min="0"
-                        max="100"
-                        required /></label
-                ><label
-                    >Horas de capacitación por punto<input
-                        v-model.number="model.training_hours_per_point"
-                        type="number"
-                        min="1"
-                        max="5000"
-                        required /></label
-                ><label
-                    >Tope de puntos por capacitación<input
-                        v-model.number="model.training_cap"
-                        type="number"
-                        step="0.001"
-                        min="0"
-                        max="100"
-                        required
-                /></label>
-            </div>
-            <p v-if="model.academic_credentials" class="footnote">
-                Formación profesional: un título y el mayor puntaje de un grado
-                admitido, hasta 10 puntos. Se suman periodos sin superposición y
-                horas de los cursos declarados.
-            </p>
-            <p v-else class="footnote">
-                Solo puntúa el grado seleccionado; no se acumulan maestro y
-                doctor. Se suman periodos sin superposición y horas de los
-                cursos declarados.
-            </p>
-            <h3 class="form-section">Preguntas adicionales de esta plaza</h3>
-            <div
-                v-for="(f, i) in model.fields"
-                :key="i"
-                class="custom-field-editor"
+            <details
+                v-if="usesLegacyScreeningScores"
+                class="form-section"
+                @invalid.capture="$event.currentTarget.open = true"
             >
+                <summary>Puntaje del formulario anterior</summary>
                 <div class="form-grid">
-                    <label
-                        >Clave única<input
-                            v-model="f.key"
-                            required
-                            pattern="[A-Za-z0-9_-]+"
-                            maxlength="30" /></label
+                    <label v-for="(title, key) in pointLabels" :key="key"
+                        >{{ title
+                        }}<input
+                            v-model.number="model.degree_points[key]"
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            max="100"
+                            required /></label
                     ><label
-                        >Pregunta<input
-                            v-model="f.label"
-                            required
-                            maxlength="200"
-                            placeholder="Ejemplo: Nivel de quechua, si las bases lo exigen" /></label
+                        >Puntos por año completo<input
+                            v-model.number="model.experience_points_per_year"
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            max="100"
+                            required /></label
                     ><label
-                        >Tipo<select v-model="f.type">
-                            <option value="text">Texto</option>
-                            <option value="select">Selección</option>
-                            <option value="number">Número</option>
-                            <option value="date">Fecha</option>
-                        </select></label
-                    ><label v-if="f.type === 'select'"
-                        >Opciones separadas por coma<input
-                            :value="f.options.join(', ')"
-                            @input="
-                                f.options = $event.target.value
-                                    .split(',')
-                                    .map((s) => s.trim())
-                                    .filter(Boolean)
-                            "
-                            required
-                            placeholder="Básico, Intermedio, Avanzado" /></label
+                        >Tope de puntos por experiencia<input
+                            v-model.number="model.experience_cap"
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            max="100"
+                            required /></label
                     ><label
-                        >Respuesta exigida (opcional)<input
-                            v-model="f.expected_value"
-                            maxlength="100"
-                            placeholder="Vacío: solo comprobar que respondió"
+                        >Horas de capacitación por punto<input
+                            v-model.number="model.training_hours_per_point"
+                            type="number"
+                            min="1"
+                            max="5000"
+                            required /></label
+                    ><label
+                        >Tope de puntos por capacitación<input
+                            v-model.number="model.training_cap"
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            max="100"
+                            required
                     /></label>
                 </div>
+                <p v-if="model.academic_credentials" class="footnote">
+                    Se puntúa un título profesional y el grado de mayor puntaje,
+                    hasta 10 puntos. Se suman periodos sin superposición y horas
+                    de los cursos declarados.
+                </p>
+                <p v-else class="footnote">
+                    Puntúa solo el grado seleccionado. Se suman periodos sin
+                    superposición y horas de los cursos declarados.
+                </p>
+            </details>
+            <div class="form-section">
                 <div class="row wrap">
-                    <label class="check-label"
-                        ><input
-                            v-model="f.required"
-                            type="checkbox"
-                        />Obligatorio</label
-                    ><label class="check-label"
-                        ><input
-                            v-model="f.requires_document"
-                            type="checkbox"
-                        />Pedir sustento PDF</label
-                    ><button
+                    <button
+                        v-if="!hasColegiatura"
                         type="button"
-                        class="text-link"
-                        @click="model.fields.splice(i, 1)"
+                        class="btn btn-outline btn-sm"
+                        @click="requireColegiatura"
                     >
-                        Quitar pregunta
+                        Exigir colegiatura habilitada
                     </button>
+                    <p v-else class="muted">
+                        Requisito de colegiatura añadido.
+                    </p>
                 </div>
+                <details
+                    ref="additionalRequirements"
+                    class="custom-field-editor"
+                    :open="model.fields.length > 0"
+                    @invalid.capture="$event.currentTarget.open = true"
+                >
+                    <summary>Requisitos adicionales de la plaza</summary>
+                    <p class="muted">
+                        El postulante los completa en Datos y perfil. Puedes
+                        exigir una respuesta y pedir su constancia en el Fólder
+                        A.
+                    </p>
+                    <div
+                        v-for="(f, i) in model.fields"
+                        :key="f.key"
+                        class="custom-field-editor"
+                    >
+                        <div class="form-grid">
+                            <label
+                                >Requisito<input
+                                    v-model="f.label"
+                                    required
+                                    maxlength="200"
+                                    placeholder="Ej. Certificación de quechua" /></label
+                            ><label
+                                >Tipo de respuesta<select v-model="f.type">
+                                    <option value="text">Texto</option>
+                                    <option value="select">Selección</option>
+                                    <option value="number">Número</option>
+                                    <option value="date">Fecha</option>
+                                </select></label
+                            ><label v-if="f.type === 'select'"
+                                >Opciones separadas por coma<input
+                                    :value="
+                                        optionText.get(f.key) ??
+                                        f.options.join(', ')
+                                    "
+                                    @input="
+                                        updateOptions(f, $event.target.value)
+                                    "
+                                    required
+                                    placeholder="Básico, Intermedio, Avanzado" /></label
+                            ><label
+                                >Respuesta exigida (opcional)<input
+                                    v-model="f.expected_value"
+                                    maxlength="100"
+                                    placeholder="Déjala en blanco para aceptar cualquier respuesta"
+                            /></label>
+                        </div>
+                        <div class="row wrap">
+                            <label class="check-label"
+                                ><input
+                                    v-model="f.required"
+                                    type="checkbox"
+                                />Obligatorio</label
+                            ><label class="check-label"
+                                ><input
+                                    v-model="f.requires_document"
+                                    type="checkbox"
+                                />Pedir sustento PDF</label
+                            ><button
+                                type="button"
+                                class="text-link"
+                                @click="removeRequirement(i)"
+                            >
+                                Quitar requisito
+                            </button>
+                        </div>
+                    </div>
+                    <div class="row wrap">
+                        <button
+                            type="button"
+                            class="btn btn-outline btn-sm"
+                            @click="addRequirement"
+                        >
+                            Añadir requisito adicional
+                        </button>
+                    </div>
+                </details>
             </div>
-            <div class="row wrap">
-                <button
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="addField"
-                >
-                    Añadir pregunta
-                </button>
-                <button
-                    v-if="!model.fields.some((f) => f.key === 'colegiatura')"
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="addColegiaturaField"
-                >
-                    Exigir colegiatura habilitada
-                </button>
-            </div></template
-        >
+        </template>
     </div>
 </template>

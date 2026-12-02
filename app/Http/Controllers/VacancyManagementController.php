@@ -299,10 +299,13 @@ class VacancyManagementController extends Controller
     {
         abort_if($call && $call->status !== 'BORRADOR', 409);
 
+        $hasEvaluation = $vacancy?->external_evaluation !== null || $vacancy?->internal_evaluation !== null;
+
         return Inertia::render('VacancyForm', [
             'call' => $call?->only('id', 'code', 'title', 'modality', 'opens_at', 'closes_at', 'disclosure_starts_at', 'disclosure_ends_at'),
             'vacancy' => $vacancy,
-            'hasEvaluation' => $vacancy?->external_evaluation !== null || $vacancy?->internal_evaluation !== null,
+            'hasEvaluation' => $hasEvaluation,
+            'usesLegacyScreeningScores' => ! $hasEvaluation && ! $call?->evaluation_template && (bool) $call?->rubric,
             'contractHours' => Vacancy::CONTRACT_HOURS,
             'maxRequirements' => StoreVacancyRequest::MAX_REQUIREMENTS,
             'academicCatalog' => config('academic_catalog'),

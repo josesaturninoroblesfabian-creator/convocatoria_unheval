@@ -14,6 +14,7 @@ const props = defineProps({
     contractHours: Object,
     academicCatalog: Object,
     hasEvaluation: Boolean,
+    usesLegacyScreeningScores: Boolean,
     maxRequirements: Number,
 });
 const firstVacancy = computed(() => !props.call);
@@ -1064,12 +1065,11 @@ function removeDocument() {
             <h2>Requisitos y documentos de postulación</h2>
             <Errors :errors="aptitude.errors" />
             <section class="form-section">
-                <h3>Requisitos mínimos</h3>
-                <p class="muted">
-                    Define qué comprobará el sistema en Datos y perfil, como el
-                    grado mínimo y la experiencia.
-                </p>
-                <ScreeningEditor v-model="aptitude.screening_rules" />
+                <h3>Comprobación del perfil mínimo</h3>
+                <ScreeningEditor
+                    v-model="aptitude.screening_rules"
+                    :uses-legacy-screening-scores="usesLegacyScreeningScores"
+                />
             </section>
             <section
                 v-for="group in documentGroups"

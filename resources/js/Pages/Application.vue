@@ -774,6 +774,7 @@ const finalStatus = {
                         v-show="contactComplete || !editable"
                         :application="application"
                         :report="screening"
+                        :uses-vacancy-rubric="Boolean(evaluationStatus)"
                         :profile-credentials="profileCredentials"
                         :editable="editable"
                         @dirty="profileDirty = $event"

@@ -3304,8 +3304,8 @@ a:focus-visible {
     margin: 4px 0;
     color: #0c588d;
 }
-.screening-editor > .notice {
-    margin-top: 18px;
+.screening-editor > p {
+    margin: 8px 0 18px;
 }
 .screening-plaza-actions {
     font-size: 11px;
