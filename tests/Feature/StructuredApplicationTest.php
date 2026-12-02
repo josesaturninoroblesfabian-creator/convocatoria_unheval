@@ -182,6 +182,74 @@ class StructuredApplicationTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    #[DataProvider('professionalLicenseVerdicts')]
+    public function test_professional_license_confirmation_and_pdf_are_required_before_review(string $verdict, string $status): void
+    {
+        Storage::fake('local');
+        Notification::fake();
+        $application = $this->application();
+        $vacancy = $application->vacancy;
+        $call = $application->recruitmentCall;
+        $call->update(['status' => 'BORRADOR']);
+        $this->actingAs(User::factory()->manager()->create())
+            ->put(route('management.vacancies.aptitude', $vacancy), [
+                'screening_rules' => [...$this->rules(), 'professional_title_requirement' => 'Licenciado en Educación o afín', 'specialty_requirement' => 'Ciencias Naturales', 'require_professional_license' => true],
+                'requirements' => [
+                    ['key' => 'solicitud', 'label' => 'Solicitud', 'required' => true],
+                    ['key' => 'habilitacion', 'label' => 'Constancia de habilitación', 'required' => true],
+                ],
+            ])->assertSessionHas('success');
+        $call->update(['status' => 'PUBLICADA']);
+
+        $this->actingAs($application->user);
+        $data = [...$this->payload(), 'consent' => true];
+        $profileRoute = route('applications.form', $application);
+        $uploadRoute = route('applications.upload', $application);
+        $showRoute = route('applications.show', $application);
+        $proof = fn (): UploadedFile => new UploadedFile(database_path('fixtures/sustento-demo.pdf'), 'constancia.pdf', 'application/pdf', null, true);
+        $this->put($profileRoute, $data)->assertSessionHas('success');
+        $this->get($showRoute)->assertInertia(fn (Assert $page) => $page->where('screening.eligible', false));
+        $this->post($uploadRoute, ['file' => $proof(), 'requirement_key' => ApplicantScreening::LICENSE_DOCUMENT_KEY])->assertSessionHasErrors('application');
+
+        $data['answers'] = ['especialidad' => 'Educación en Ciencias Naturales', 'colegiatura' => 'Sí, habilitado'];
+        $this->put($profileRoute, $data)->assertSessionHas('success');
+        $response = $this->get($showRoute);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->where('screening.eligible', true)
+            ->where('application.form_data.answers.especialidad', 'Educación en Ciencias Naturales')
+        );
+        $requirements = collect($response->inertiaProps('documentRequirements'))->keyBy('key');
+        $this->assertSame('perfil', $requirements[ApplicantScreening::LICENSE_DOCUMENT_KEY]['section']);
+        $this->assertFalse($requirements->has('habilitacion'));
+        $this->post($uploadRoute, ['file' => $proof(), 'requirement_key' => 'solicitud'])->assertSessionHasErrors('application');
+        foreach ($requirements->where('required', true)->keys() as $key) {
+            if ($key !== ApplicantScreening::LICENSE_DOCUMENT_KEY) {
+                ApplicationDocument::factory()->for($application)->create(['requirement_key' => $key]);
+            }
+        }
+        $this->post(route('applications.submit', $application), ['confirm' => true])->assertSessionHasErrors('application');
+        $this->post($uploadRoute, ['file' => $proof(), 'requirement_key' => ApplicantScreening::LICENSE_DOCUMENT_KEY])->assertSessionHas('success');
+        $this->post(route('applications.submit', $application), ['confirm' => true])->assertSessionHas('success');
+        $this->assertSame('RECIBIDA', $application->fresh()->status);
+        $this->get(route('applications.receipt', $application))->assertOk()->assertSee('Datos y perfil');
+
+        $juror = User::factory()->create(['role' => 'jurado']);
+        $vacancy->jurors()->attach($juror);
+        $call->update(['status' => 'EN_EVALUACION']);
+        $documents = $application->documents()->pluck('requirement_key', 'id')->map(fn (string $key): string => $key === ApplicantScreening::LICENSE_DOCUMENT_KEY ? $verdict : 'CUMPLE')->all();
+        $licenseId = array_search(ApplicantScreening::LICENSE_DOCUMENT_KEY, $application->documents()->pluck('requirement_key', 'id')->all(), true);
+        $review = ['notes' => 'Se revisó el expediente y el documento de habilitación.', 'academic_profile_confirmed' => true, 'documents' => $documents];
+        unset($review['documents'][$licenseId]);
+        $this->actingAs($juror)->post(route('review.eligibility', $application), $review)->assertSessionHasErrors('documents');
+        $this->post(route('review.eligibility', $application), [...$review, 'documents' => $documents])->assertSessionHas('success');
+        $this->assertSame($status, $application->fresh()->status);
+    }
+
+    public static function professionalLicenseVerdicts(): array
+    {
+        return ['vigente' => ['CUMPLE', 'APTO'], 'rechazada' => ['NO_CUMPLE', 'NO_APTO']];
+    }
+
     public function test_experience_before_bachelor_and_an_unaccepted_experience_type_are_excluded(): void
     {
         $application = $this->application(['experience_type' => 'profesional']);

@@ -45,6 +45,7 @@ class ReviewController extends Controller
             'screening' => $screening->assess($application),
             'verifiedScreening' => $application->status !== 'RECIBIDA' ? $screening->verifiedProfileReport($application) : null,
             'documentRequirements' => $requirements,
+            'requiresAcademicConfirmation' => ApplicantScreening::requiresAcademicConfirmation($application->vacancy),
             'canReview' => $workflow->canReview($request->user(), $application),
             'phaseOpen' => VacancyEvaluationWorkflow::phaseOpen($application->vacancy, $phase),
             'ownEvaluation' => $own,
@@ -75,8 +76,8 @@ class ReviewController extends Controller
             $locked->load('vacancy', 'documents');
             $byVacancy = VacancyEvaluationWorkflow::configured($locked->vacancy);
             abort_unless(VacancyEvaluationWorkflow::phaseOpen($locked->vacancy, 'aptitude'), 409, 'La ventana de aptitud está cerrada.');
-            $usesCredentials = (bool) (($locked->vacancy->screening_rules['enabled'] ?? false) && ($locked->vacancy->screening_rules['academic_credentials'] ?? false));
-            if ($usesCredentials && ! array_key_exists('academic_profile_confirmed', $data)) {
+            $requiresAcademicConfirmation = ApplicantScreening::requiresAcademicConfirmation($locked->vacancy);
+            if ($requiresAcademicConfirmation && ! array_key_exists('academic_profile_confirmed', $data)) {
                 throw ValidationException::withMessages(['academic_profile_confirmed' => 'Indica si los sustentos acreditan el perfil académico de la plaza.']);
             }
             $eligible = true;
@@ -104,9 +105,9 @@ class ReviewController extends Controller
                 $document->update(['review_status' => $verdict, 'review_notes' => $notes]);
             }
             $verifiedReport = $screening->verifiedProfileReport($locked);
-            $eligible = $eligible && ($verifiedReport['eligible'] ?? true) && (! $usesCredentials || $data['academic_profile_confirmed']);
+            $eligible = $eligible && ($verifiedReport['eligible'] ?? true) && (! $requiresAcademicConfirmation || $data['academic_profile_confirmed']);
             $locked->update(['status' => $eligible ? 'APTO' : 'NO_APTO', 'review_notes' => $data['notes']]);
-            AuditEvent::record('APTITUD_REVISADA', $locked, ['status' => $locked->status, 'academic_profile_confirmed' => $usesCredentials ? (bool) $data['academic_profile_confirmed'] : null]);
+            AuditEvent::record('APTITUD_REVISADA', $locked, ['status' => $locked->status, 'academic_profile_confirmed' => $requiresAcademicConfirmation ? (bool) $data['academic_profile_confirmed'] : null]);
         });
 
         return back()->with('success', 'Revisión de requisitos registrada.');

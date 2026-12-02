@@ -32,7 +32,7 @@ const applicant = computed(
 const contactComplete = computed(() =>
     Boolean(applicant.value.document_number && applicant.value.phone),
 );
-const profileReady = computed(
+const profileDeclarationReady = computed(
     () =>
         contactComplete.value &&
         props.screening.eligible &&
@@ -49,6 +49,11 @@ const documents = computed(() =>
     ),
 );
 const sections = {
+    perfil: {
+        title: "Datos y perfil",
+        description: "Constancia de habilitación",
+        step: 1,
+    },
     administrativos: {
         title: "Fólder A",
         description: "Solicitud y documentos administrativos",
@@ -84,6 +89,14 @@ const requirementsByKey = computed(() =>
     Object.fromEntries(
         props.documentRequirements.map((item) => [item.key, item]),
     ),
+);
+const profileEvidencePending = computed(() =>
+    groupedDocuments.value.perfil.some(
+        (requirement) => !documents.value[requirement.key],
+    ),
+);
+const profileReady = computed(
+    () => profileDeclarationReady.value && !profileEvidencePending.value,
 );
 const missingFolderA = computed(() =>
     groupedDocuments.value.administrativos.filter(
@@ -812,10 +825,28 @@ const finalStatus = {
                         :application="application"
                         :report="screening"
                         :profile-credentials="profileCredentials"
+                        :profile-evidence-pending="profileEvidencePending"
+                        :can-upload-profile-evidence="profileDeclarationReady"
                         :editable="editable"
                         @dirty="profileDirty = $event"
                         @continue="navigate(2)"
-                    />
+                    >
+                        <template #license-document>
+                            <ApplicationDocuments
+                                :requirements="groupedDocuments.perfil"
+                                :documents="documents"
+                                :editable="editable"
+                                :upload-disabled="!profileDeclarationReady"
+                                :uploading="
+                                    upload.processing
+                                        ? upload.requirement_key
+                                        : ''
+                                "
+                                :upload-error="uploadError"
+                                @select-file="selectFile"
+                            />
+                        </template>
+                    </StructuredApplicationForm>
                     <div v-else class="row end form-section">
                         <button
                             type="button"
@@ -896,7 +927,7 @@ const finalStatus = {
                     <p
                         v-if="
                             !documentRequirements.some(
-                                (item) => item.section !== 'administrativos',
+                                (item) => sections[item.section]?.step === 3,
                             ) && !groupedMeritCriteria.length
                         "
                     >

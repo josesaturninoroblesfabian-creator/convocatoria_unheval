@@ -47,10 +47,13 @@ class ConfigureScreeningRequest extends FormRequest
         $required = 'required_if:screening_rules.enabled,true';
 
         return [
-            'screening_rules' => ['nullable', 'array:enabled,academic_credentials,allow_residency,minimum_degree,minimum_experience_months,experience_type,count_from_bachelor,minimum_training_hours,degree_points,experience_points_per_year,experience_cap,training_hours_per_point,training_cap,fields'],
+            'screening_rules' => ['nullable', 'array:enabled,academic_credentials,allow_residency,professional_title_requirement,specialty_requirement,require_professional_license,minimum_degree,minimum_experience_months,experience_type,count_from_bachelor,minimum_training_hours,degree_points,experience_points_per_year,experience_cap,training_hours_per_point,training_cap,fields'],
             'screening_rules.enabled' => ['required_with:screening_rules', 'boolean'],
             'screening_rules.academic_credentials' => ['sometimes', 'boolean'],
             'screening_rules.allow_residency' => ['sometimes', 'boolean'],
+            'screening_rules.professional_title_requirement' => ['nullable', 'string', 'max:250'],
+            'screening_rules.specialty_requirement' => ['nullable', 'string', 'max:250'],
+            'screening_rules.require_professional_license' => ['sometimes', 'boolean'],
             'screening_rules.minimum_degree' => [$required, Rule::in(['titulo', 'maestro', 'doctor'])],
             'screening_rules.minimum_experience_months' => [$required, 'integer', 'between:0,600'],
             'screening_rules.experience_type' => [$required, Rule::in(['toda', 'profesional', 'docente'])],

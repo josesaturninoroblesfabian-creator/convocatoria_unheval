@@ -30,7 +30,7 @@ class SaveApplicationFormRequest extends FormRequest
             unset($rules['degree'], $rules['professional_title'], $rules['bachelor_date']);
             $rules += self::credentialRules();
         }
-        foreach ($screening['fields'] ?? [] as $field) {
+        foreach (ApplicantScreening::declaredFields($screening ?? []) as $field) {
             $fieldRules = ['nullable'];
             if ($field['type'] === 'select') {
                 $fieldRules[] = Rule::in($field['options']);

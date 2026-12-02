@@ -164,6 +164,11 @@ function prevStep() {
     }
 }
 const initialScreening = props.vacancy?.screening_rules;
+const isLegacyLicenseField = (field) =>
+    field.key === "colegiatura" &&
+    field.required &&
+    field.requires_document &&
+    field.expected_value === "Sí, habilitado";
 const aptitude = useForm({
     requirements: (props.vacancy?.requirements ?? []).map((item) => ({
         ...item,
@@ -172,14 +177,19 @@ const aptitude = useForm({
         ? {
               ...defaultScreeningRules(),
               ...initialScreening,
+              require_professional_license:
+                  initialScreening.require_professional_license ??
+                  Boolean(initialScreening.fields?.some(isLegacyLicenseField)),
               degree_points: {
                   ...defaultScreeningRules().degree_points,
                   ...(initialScreening.degree_points ?? {}),
               },
-              fields: (initialScreening.fields ?? []).map((field) => ({
-                  ...field,
-                  options: [...(field.options ?? [])],
-              })),
+              fields: (initialScreening.fields ?? [])
+                  .filter((field) => !isLegacyLicenseField(field))
+                  .map((field) => ({
+                      ...field,
+                      options: [...(field.options ?? [])],
+                  })),
           }
         : {
               ...defaultScreeningRules(),
@@ -206,6 +216,11 @@ const isSyllabus = (key) =>
 const curriculumKeys = computed(() => new Set(props.curriculumRequirementKeys));
 const belongsToFolderB = (key) =>
     isSyllabus(key) || curriculumKeys.value.has(key);
+const hasProfileLicense = computed(
+    () =>
+        aptitude.screening_rules.enabled &&
+        aptitude.screening_rules.require_professional_license,
+);
 function navigateAptitudeStep(number) {
     aptitudeStep.value = number;
     aptitudeWizard.value?.focus();
@@ -246,7 +261,12 @@ const documentSteps = computed(() => {
             groups: [
                 {
                     entries: entries.filter(
-                        ({ item }) => !belongsToFolderB(item.key),
+                        ({ item }) =>
+                            !belongsToFolderB(item.key) &&
+                            (!hasProfileLicense.value ||
+                                !["habilitacion", "campo_colegiatura"].includes(
+                                    item.key,
+                                )),
                     ),
                 },
             ],
@@ -1182,6 +1202,12 @@ function removeDocument() {
                     Configura cada documento y declaración por separado para que
                     el postulante adjunte su PDF y el jurado lo pueda revisar.
                 </p>
+                <p
+                    v-if="!step.syllabus && hasProfileLicense"
+                    class="muted mt-2"
+                >
+                    La constancia de habilitación se adjunta en Datos y perfil.
+                </p>
                 <div
                     v-for="group in step.groups"
                     :key="group.title ?? step.id"
@@ -1280,23 +1306,28 @@ function removeDocument() {
                 >
                     <Icon name="ArrowLeft" :size="16" /> Anterior
                 </button>
-                <button
-                    v-if="aptitudeStep < aptitudeSteps.length"
-                    type="button"
-                    class="btn btn-primary"
-                    @click="navigateAptitudeStep(aptitudeStep + 1)"
-                >
-                    Siguiente <Icon name="ArrowRight" :size="16" />
-                </button>
-                <button
-                    v-else
-                    type="submit"
-                    class="btn btn-primary"
-                    :disabled="aptitude.processing"
-                >
-                    <Icon name="Save" :size="17" /> Guardar requisitos y
-                    documentos
-                </button>
+                <div class="row wrap">
+                    <button
+                        type="submit"
+                        :class="
+                            aptitudeStep === aptitudeSteps.length
+                                ? 'btn btn-primary'
+                                : 'btn btn-outline'
+                        "
+                        :disabled="aptitude.processing"
+                    >
+                        <Icon name="Save" :size="17" /> Guardar requisitos y
+                        documentos
+                    </button>
+                    <button
+                        v-if="aptitudeStep < aptitudeSteps.length"
+                        type="button"
+                        class="btn btn-primary"
+                        @click="navigateAptitudeStep(aptitudeStep + 1)"
+                    >
+                        Siguiente <Icon name="ArrowRight" :size="16" />
+                    </button>
+                </div>
             </div>
         </form>
         <div v-if="vacancy" class="notice row between wrap">

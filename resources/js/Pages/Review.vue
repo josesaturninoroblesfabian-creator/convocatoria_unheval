@@ -15,6 +15,7 @@ const props = defineProps({
     screening: Object,
     verifiedScreening: Object,
     documentRequirements: Array,
+    requiresAcademicConfirmation: Boolean,
     canReview: Boolean,
     ownEvaluation: Object,
     evaluationCount: Number,
@@ -31,6 +32,12 @@ const usesCredentials = computed(
 const aptitudeGroups = computed(() =>
     [
         {
+            title: "Datos y perfil · Habilitación profesional",
+            items: props.documentRequirements.filter(
+                (requirement) => requirement.section === "perfil",
+            ),
+        },
+        {
             title: "Fólder A · Documentos y declaraciones",
             items: props.documentRequirements.filter(
                 (requirement) => requirement.section === "administrativos",
@@ -39,7 +46,10 @@ const aptitudeGroups = computed(() =>
         {
             title: "Fólder B · Sustentos del perfil",
             items: props.documentRequirements.filter(
-                (requirement) => requirement.section !== "administrativos",
+                (requirement) =>
+                    !["perfil", "administrativos"].includes(
+                        requirement.section,
+                    ),
             ),
         },
     ].filter((group) => group.items.length),
@@ -47,7 +57,9 @@ const aptitudeGroups = computed(() =>
 const selected = ref(props.application.documents[0]?.id);
 const eligibility = useForm({
     notes: "",
-    ...(usesCredentials.value ? { academic_profile_confirmed: "" } : {}),
+    ...(props.requiresAcademicConfirmation
+        ? { academic_profile_confirmed: "" }
+        : {}),
     documents: Object.fromEntries(
         props.application.documents.map((d) => [d.id, ""]),
     ),
@@ -137,7 +149,7 @@ function markAllDocumentsCompliant() {
     for (const d of props.application.documents) {
         eligibility.documents[d.id] = "CUMPLE";
     }
-    if (usesCredentials.value) {
+    if (props.requiresAcademicConfirmation) {
         eligibility.academic_profile_confirmed = true;
     }
     if (!eligibility.notes) {
@@ -260,6 +272,17 @@ function submitResolve() {
         />
         <section v-if="hasStructuredFormData" class="panel">
             <h3>Datos declarados y sustentos a comprobar</h3>
+            <p
+                v-if="screening.rules?.professional_title_requirement"
+                class="muted"
+            >
+                Título solicitado ·
+                {{ screening.rules.professional_title_requirement }}
+            </p>
+            <p v-if="screening.rules?.specialty_requirement" class="muted">
+                Especialidad solicitada ·
+                {{ screening.rules.specialty_requirement }}
+            </p>
             <template v-if="application.form_data.credentials?.length">
                 <template v-if="academicRequirements.length">
                     <h4>Perfil académico de la plaza</h4>
@@ -320,9 +343,18 @@ function submitResolve() {
                 class="schedule-row"
             >
                 <span>{{
-                    application.vacancy.screening_rules.fields.find(
+                    (key === "especialidad" &&
+                    screening.rules?.specialty_requirement
+                        ? "Especialidad declarada"
+                        : null) ||
+                    (key === "colegiatura" &&
+                    screening.rules?.require_professional_license
+                        ? "Habilitación profesional declarada"
+                        : null) ||
+                    application.vacancy.screening_rules?.fields?.find(
                         (f) => f.key === key,
-                    )?.label || key
+                    )?.label ||
+                    key
                 }}</span
                 ><b>{{ answer }}</b>
             </div>
@@ -431,7 +463,11 @@ function submitResolve() {
                         </template>
                     </p>
                     <button
-                        v-if="canWrite && application.documents.length"
+                        v-if="
+                            canWrite &&
+                            application.documents.length &&
+                            !screening.rules?.require_professional_license
+                        "
                         type="button"
                         class="btn btn-outline btn-sm full"
                         @click="markAllDocumentsCompliant"
@@ -509,9 +545,9 @@ function submitResolve() {
                             >
                         </div>
                     </section>
-                    <label v-if="usesCredentials">
-                        ¿Las credenciales acreditadas cumplen el perfil
-                        académico de la plaza?
+                    <label v-if="requiresAcademicConfirmation">
+                        ¿El título, el grado y la especialidad, cuando
+                        corresponde, acreditan el perfil de la plaza?
                         <select
                             v-model="eligibility.academic_profile_confirmed"
                             :disabled="!canWrite"

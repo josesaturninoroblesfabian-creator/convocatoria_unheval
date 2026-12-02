@@ -6,6 +6,7 @@ defineProps({
     requirements: { type: Array, required: true },
     documents: { type: Object, required: true },
     editable: Boolean,
+    uploadDisabled: Boolean,
     uploading: String,
     uploadError: Object,
     showVerdicts: Boolean,
@@ -105,7 +106,7 @@ function selectFile(event, key) {
             <label
                 v-if="editable"
                 class="btn btn-outline btn-sm file-upload justify-self-start"
-                :class="{ disabled: uploading }"
+                :class="{ disabled: uploading || uploadDisabled }"
             >
                 <Icon name="Upload" :size="15" />
                 {{
@@ -119,7 +120,7 @@ function selectFile(event, key) {
                     type="file"
                     accept="application/pdf,.pdf"
                     :aria-label="`Adjuntar PDF para ${requirement.label}`"
-                    :disabled="!!uploading"
+                    :disabled="!!uploading || uploadDisabled"
                     @change="selectFile($event, requirement.key)"
                 />
             </label>

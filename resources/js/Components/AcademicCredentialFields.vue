@@ -7,21 +7,26 @@ import {
     screeningRecordId,
 } from "../lib/screening";
 
-const props = defineProps({ dateLimit: String, includeInstitutes: Boolean });
-const labels = computed(() =>
-    props.includeInstitutes
-        ? {
-              ...academicCredentialLabels,
-              instituto: "Grado o título de instituto",
-          }
-        : academicCredentialLabels,
-);
+const props = defineProps({
+    dateLimit: String,
+    includeInstitutes: Boolean,
+    screening: Boolean,
+    allowResidency: Boolean,
+});
+const labels = computed(() => {
+    const choices = { ...academicCredentialLabels };
+    if (props.includeInstitutes)
+        choices.instituto = "Grado o título de instituto";
+    if (props.screening && !props.allowResidency)
+        delete choices.segunda_especialidad;
+    return choices;
+});
 const credentials = defineModel({ type: Array, required: true });
 
-function addCredential() {
+function addCredential(kind = "") {
     credentials.value.push({
         id: screeningRecordId(),
-        kind: "",
+        kind,
         name: "",
         institution: "",
         awarded_at: "",
@@ -51,6 +56,15 @@ function addCredential() {
                     Tipo
                     <select v-model="credential.kind" required>
                         <option value="" disabled>Seleccionar</option>
+                        <option
+                            v-if="credential.kind && !labels[credential.kind]"
+                            :value="credential.kind"
+                        >
+                            {{
+                                academicCredentialLabels[credential.kind] ||
+                                credential.kind
+                            }}
+                        </option>
                         <option
                             v-for="(label, kind) in labels"
                             :key="kind"
@@ -83,14 +97,30 @@ function addCredential() {
                 </label>
             </div>
         </div>
-        <button
+        <div
             v-if="credentials.length < academicCredentialLimit"
-            type="button"
-            class="btn btn-outline btn-sm"
-            @click="addCredential"
+            class="row wrap"
         >
-            <Icon name="Plus" :size="15" />Añadir grado, título o especialidad
-        </button>
+            <button
+                v-if="screening"
+                type="button"
+                class="btn btn-outline btn-sm"
+                @click="addCredential('titulo')"
+            >
+                <Icon name="Plus" :size="15" />Añadir título profesional
+            </button>
+            <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                @click="addCredential()"
+            >
+                <Icon name="Plus" :size="15" />{{
+                    screening
+                        ? "Añadir grado académico"
+                        : "Añadir grado, título o especialidad"
+                }}
+            </button>
+        </div>
         <p v-else class="footnote">
             Has llegado al límite de
             {{ academicCredentialLimit }} credenciales.

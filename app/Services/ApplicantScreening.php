@@ -13,6 +13,43 @@ class ApplicantScreening
 
     public const CREDENTIAL_LEVELS = ['titulo' => 1, 'bachiller' => 1, 'maestro' => 2, 'segunda_especialidad' => 2, 'doctor' => 3];
 
+    public const LICENSE_DOCUMENT_KEY = 'campo_colegiatura';
+
+    public static function requiresAcademicConfirmation(Vacancy $vacancy): bool
+    {
+        $rules = $vacancy->screening_rules;
+
+        return ($rules['enabled'] ?? false) && (($rules['academic_credentials'] ?? false)
+            || ! empty($rules['professional_title_requirement']) || ! empty($rules['specialty_requirement']));
+    }
+
+    public static function declaredFields(array $rules): array
+    {
+        $fields = array_column($rules['fields'] ?? [], null, 'key');
+        if ($rules['require_professional_license'] ?? false) {
+            $fields['colegiatura'] = [
+                'key' => 'colegiatura',
+                'label' => 'Habilitación profesional vigente declarada',
+                'type' => 'select',
+                'options' => ['Sí, habilitado'],
+                'expected_value' => 'Sí, habilitado',
+                'required' => true,
+                'requires_document' => true,
+            ];
+        }
+        if (! empty($rules['specialty_requirement'])) {
+            $fields['especialidad'] = [
+                'key' => 'especialidad',
+                'label' => 'Especialidad declarada',
+                'type' => 'text',
+                'required' => true,
+                'requires_document' => false,
+            ];
+        }
+
+        return array_values($fields);
+    }
+
     public function assess(Application $application): array
     {
         if ($application->submitted_at && $application->screening_snapshot) {
@@ -114,7 +151,7 @@ class ApplicantScreening
         $checks[] = ['label' => 'Experiencia mínima: '.$rules['minimum_experience_months'].' meses ('.$requiredDays.' días al corte)', 'passed' => $days >= $requiredDays];
         $trainingHours = array_sum(array_column($data['training'] ?? [], 'hours'));
         $checks[] = ['label' => 'Capacitación mínima: '.$rules['minimum_training_hours'].' horas', 'passed' => $trainingHours >= $rules['minimum_training_hours']];
-        foreach ($rules['fields'] ?? [] as $field) {
+        foreach (self::declaredFields($rules) as $field) {
             $value = $data['answers'][$field['key']] ?? null;
             $present = $value !== null && $value !== '';
             $passed = ! $field['required'] || $present;
@@ -186,8 +223,13 @@ class ApplicantScreening
             $requirements = array_map(fn (array $requirement): array => self::isSyllabus($requirement['key'])
                 ? [...$requirement, 'required_for_aptitude' => false] : $requirement, $requirements);
         }
-        if ($application->vacancy->screening_rules['enabled'] ?? false) {
+        $rules = $application->vacancy->screening_rules;
+        if ($rules['enabled'] ?? false) {
             $data = $application->form_data ?? [];
+            $licenseInProfile = $rules['require_professional_license'] ?? false;
+            if ($licenseInProfile) {
+                $requirements = array_values(array_filter($requirements, fn (array $item): bool => ! in_array($item['key'], ['habilitacion', self::LICENSE_DOCUMENT_KEY], true)));
+            }
             if ($application->vacancy->screening_rules['academic_credentials'] ?? false) {
                 $requirements = array_values(array_filter($requirements, fn ($item) => ! in_array($item['key'], ['titulo', 'grado', 'bachiller'], true)));
                 foreach ($data['credentials'] ?? [] as $credential) {
@@ -243,9 +285,11 @@ class ApplicantScreening
                     'required_for_aptitude' => ! $byVacancy,
                 ];
             }
-            foreach ($application->vacancy->screening_rules['fields'] ?? [] as $field) {
+            foreach (self::declaredFields($rules) as $field) {
                 $answer = $data['answers'][$field['key']] ?? '';
-                if (($field['requires_document'] ?? false) && $answer !== '') {
+                if ($licenseInProfile && $field['key'] === 'colegiatura') {
+                    $requirements[] = ['key' => self::LICENSE_DOCUMENT_KEY, 'label' => 'Constancia de habilitación profesional vigente', 'required' => true, 'section' => 'perfil'];
+                } elseif (($field['requires_document'] ?? false) && $answer !== '') {
                     $requirements[] = ['key' => 'campo_'.$field['key'], 'label' => $field['label'], 'detail' => (string) $answer, 'required' => true];
                 }
             }
@@ -260,7 +304,7 @@ class ApplicantScreening
 
         return array_map(fn (array $requirement): array => [
             ...$requirement,
-            'section' => self::documentSection($requirement['key']),
+            'section' => $requirement['section'] ?? self::documentSection($requirement['key']),
         ], $requirements);
     }
 

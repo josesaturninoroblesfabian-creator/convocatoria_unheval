@@ -1,10 +1,9 @@
 <script setup>
-import { computed, reactive, ref } from "vue";
+import { computed, reactive } from "vue";
 import { screeningRecordId } from "../lib/screening";
 
 defineProps({ usesLegacyScreeningScores: Boolean });
 const model = defineModel({ required: true });
-const additionalRequirements = ref(null);
 const optionText = reactive(new Map());
 const pointLabels = computed(() => ({
     titulo: "Puntos por título profesional",
@@ -27,22 +26,6 @@ function addRequirement() {
         expected_value: "",
         requires_document: true,
     });
-}
-const hasColegiatura = computed(() =>
-    model.value.fields.some((field) => field.key === "colegiatura"),
-);
-function requireColegiatura() {
-    if (hasColegiatura.value) return;
-    model.value.fields.push({
-        key: "colegiatura",
-        label: "Colegiatura profesional vigente y habilitada",
-        type: "select",
-        required: true,
-        options: ["Sí, habilitado", "No habilitado"],
-        expected_value: "Sí, habilitado",
-        requires_document: true,
-    });
-    additionalRequirements.value.open = true;
 }
 function updateOptions(field, value) {
     optionText.set(field.key, value);
@@ -75,12 +58,36 @@ function removeRequirement(index) {
                 <h4 class="mb-3 font-semibold">Formación profesional</h4>
                 <div class="form-grid">
                     <label>
-                        Grado mínimo
+                        Título profesional solicitado
+                        <small
+                            >Al activar la comprobación, se pide un título
+                            profesional.</small
+                        >
+                        <input
+                            v-model="model.professional_title_requirement"
+                            maxlength="250"
+                            placeholder="Ej. Ingeniero de Sistemas o afín"
+                        />
+                    </label>
+                    <label>
+                        Grado académico mínimo
                         <select v-model="model.minimum_degree">
                             <option value="titulo">Título profesional</option>
                             <option value="maestro">Maestro / Magíster</option>
                             <option value="doctor">Doctor</option>
                         </select>
+                    </label>
+                    <label>
+                        Especialidad solicitada (si aplica)
+                        <small
+                            >El postulante declara la suya y el jurado la
+                            verifica.</small
+                        >
+                        <input
+                            v-model="model.specialty_requirement"
+                            maxlength="250"
+                            placeholder="Ej. Seguridad informática"
+                        />
                     </label>
                 </div>
                 <label class="check-label">
@@ -89,11 +96,6 @@ function removeRequirement(index) {
                         v-model="model.academic_credentials"
                     />
                     Registrar grados y títulos por separado
-                </label>
-                <label v-if="model.academic_credentials" class="check-label">
-                    <input type="checkbox" v-model="model.allow_residency" />
-                    Admitir la segunda especialidad obtenida por residentado
-                    médico u odontológico, según las bases
                 </label>
             </section>
             <section class="form-section">
@@ -215,23 +217,23 @@ function removeRequirement(index) {
             </details>
             <section class="form-section">
                 <h4 class="mb-3 font-semibold">
-                    Requisitos específicos de la plaza
+                    Colegiatura y habilitación profesional
                 </h4>
-                <div class="row wrap">
-                    <button
-                        v-if="!hasColegiatura"
-                        type="button"
-                        class="btn btn-outline btn-sm"
-                        @click="requireColegiatura"
-                    >
-                        Exigir colegiatura habilitada
-                    </button>
-                    <p v-else class="muted">
-                        Requisito de colegiatura añadido.
-                    </p>
-                </div>
+                <label class="check-label">
+                    <input
+                        type="checkbox"
+                        v-model="model.require_professional_license"
+                    />
+                    Exigir habilitación profesional vigente
+                </label>
+                <p v-if="model.require_professional_license" class="muted mt-2">
+                    El postulante confirma su habilitación y adjunta la
+                    constancia en este paso. El jurado verifica el PDF al
+                    revisar el expediente.
+                </p>
+            </section>
+            <section class="form-section">
                 <details
-                    ref="additionalRequirements"
                     class="custom-field-editor"
                     :open="model.fields.length > 0"
                     @invalid.capture="$event.currentTarget.open = true"

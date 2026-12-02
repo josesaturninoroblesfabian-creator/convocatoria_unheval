@@ -15,12 +15,27 @@ const props = defineProps({
     application: Object,
     report: Object,
     editable: Boolean,
+    profileEvidencePending: Boolean,
+    canUploadProfileEvidence: Boolean,
     profileCredentials: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["continue", "dirty"]);
 const initial = props.application.form_data || {};
 const usesCredentials = computed(
     () => !!props.report?.rules?.academic_credentials,
+);
+const licenseRequired = computed(() =>
+    Boolean(props.report.rules.require_professional_license),
+);
+const specificFields = computed(() =>
+    (props.report.rules.fields ?? []).filter(
+        (field) =>
+            !(licenseRequired.value && field.key === "colegiatura") &&
+            !(
+                props.report.rules.specialty_requirement &&
+                field.key === "especialidad"
+            ),
+    ),
 );
 const form = useForm({
     ...(usesCredentials.value
@@ -63,6 +78,8 @@ const availableCredentials = computed(() => {
     return props.profileCredentials.filter(
         (credential) =>
             credential.awarded_at <= props.report.cutoff &&
+            (credential.kind !== "segunda_especialidad" ||
+                props.report.rules.allow_residency) &&
             !existing.has(credentialKey(credential)),
     );
 });
@@ -158,9 +175,15 @@ function example(years, topDegree = "maestro") {
             hours: 80,
         },
     ];
-    for (const f of props.application.vacancy.screening_rules?.fields ?? []) {
+    for (const f of specificFields.value) {
         form.answers[f.key] =
             f.expected_value || f.options?.[0] || "Cumple requisito";
+    }
+    if (props.report.rules.specialty_requirement) {
+        form.answers.especialidad = "Especialidad de ejemplo";
+    }
+    if (licenseRequired.value) {
+        form.answers.colegiatura = "Sí, habilitado";
     }
 }
 </script>
@@ -200,6 +223,23 @@ function example(years, topDegree = "maestro") {
         <Errors :errors="form.errors" />
         <form @submit.prevent="save($event.submitter?.value === 'documents')">
             <fieldset :disabled="!editable || form.processing">
+                <div class="notice">
+                    <p>
+                        <strong>Título profesional solicitado</strong> ·
+                        {{
+                            report.rules.professional_title_requirement ||
+                            "Según el perfil de la plaza"
+                        }}
+                    </p>
+                    <p>
+                        <strong>Grado académico mínimo</strong> ·
+                        {{
+                            academicCredentialLabels[
+                                report.rules.minimum_degree
+                            ]
+                        }}
+                    </p>
+                </div>
                 <template v-if="usesCredentials">
                     <h3>Formación profesional</h3>
                     <p class="footnote">
@@ -253,6 +293,8 @@ function example(years, topDegree = "maestro") {
                     <AcademicCredentialFields
                         v-model="form.credentials"
                         :date-limit="report.cutoff"
+                        :allow-residency="Boolean(report.rules.allow_residency)"
+                        screening
                     />
                 </template>
                 <div v-else class="form-grid">
@@ -275,6 +317,17 @@ function example(years, topDegree = "maestro") {
                             :max="report.cutoff"
                     /></label>
                 </div>
+                <label v-if="report.rules.specialty_requirement">
+                    Especialidad que acreditas
+                    <small
+                        >Solicitada ·
+                        {{ report.rules.specialty_requirement }}</small
+                    >
+                    <input
+                        v-model="form.answers.especialidad"
+                        maxlength="250"
+                    />
+                </label>
                 <template v-if="showExperience">
                     <h3 class="form-section">
                         Experiencia profesional y docente
@@ -393,14 +446,9 @@ function example(years, topDegree = "maestro") {
                         <Icon name="Plus" :size="15" />Añadir capacitación
                     </button>
                 </template>
-                <div
-                    v-if="application.vacancy.screening_rules.fields?.length"
-                    class="form-section"
-                >
+                <div v-if="specificFields.length" class="form-section">
                     <h3>Requisitos específicos de la plaza</h3>
-                    <label
-                        v-for="f in application.vacancy.screening_rules.fields"
-                        :key="f.key"
+                    <label v-for="f in specificFields" :key="f.key"
                         >{{ f.label }}
                         <small>{{
                             f.required ? "Obligatorio" : "Opcional"
@@ -420,9 +468,58 @@ function example(years, topDegree = "maestro") {
                             :maxlength="f.type === 'text' ? 1000 : undefined"
                     /></label>
                 </div>
+                <section v-if="licenseRequired" class="form-section">
+                    <h3>Colegiatura y habilitación profesional</h3>
+                    <label class="check-label">
+                        <input
+                            type="checkbox"
+                            v-model="form.answers.colegiatura"
+                            true-value="Sí, habilitado"
+                            false-value=""
+                        />
+                        Confirmo que mi colegiatura está habilitada y vigente
+                    </label>
+                    <p v-if="editable" class="muted mt-2">
+                        <template v-if="!canUploadProfileEvidence"
+                            >Guarda la declaración y comprueba los mínimos para
+                            habilitar la carga del PDF.</template
+                        >
+                        <template v-else-if="profileEvidencePending"
+                            >Adjunta la constancia en PDF para continuar al
+                            Fólder A.</template
+                        >
+                        El jurado verificará su vigencia.
+                    </p>
+                    <slot name="license-document" />
+                </section>
             </fieldset>
-            <div v-if="editable" class="row wrap form-section">
-                <button class="btn btn-outline" :disabled="form.processing">
+            <div
+                v-if="editable && licenseRequired"
+                class="row wrap form-section"
+            >
+                <button
+                    v-if="!canUploadProfileEvidence"
+                    type="submit"
+                    class="btn btn-primary"
+                    :disabled="form.processing"
+                >
+                    Guardar declaración
+                </button>
+                <button
+                    v-else-if="!profileEvidencePending"
+                    type="button"
+                    class="btn btn-primary"
+                    @click="emit('continue')"
+                >
+                    Continuar al Fólder A <Icon name="ArrowRight" :size="16" />
+                </button>
+            </div>
+            <div v-else-if="editable" class="row wrap form-section">
+                <button
+                    type="submit"
+                    class="btn btn-outline"
+                    :disabled="form.processing"
+                >
                     Guardar y comprobar</button
                 ><button
                     type="submit"
@@ -430,10 +527,8 @@ function example(years, topDegree = "maestro") {
                     class="btn btn-primary"
                     :disabled="form.processing"
                 >
-                    Guardar y continuar al Fólder A<Icon
-                        name="ArrowRight"
-                        :size="16"
-                    />
+                    Guardar y continuar al Fólder A
+                    <Icon name="ArrowRight" :size="16" />
                 </button>
             </div>
         </form>

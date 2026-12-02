@@ -134,7 +134,7 @@ class ApplicationController extends Controller
             abort_unless($locked->vacancy->screening_rules['enabled'] ?? false, 409);
             $previous = $locked->form_data ?? [];
             $data = array_replace(['experience' => [], 'training' => [], 'answers' => []], $request->safe()->only(['degree', 'professional_title', 'bachelor_date', 'credentials', 'experience', 'training', 'answers']));
-            $allowedKeys = array_column($locked->vacancy->screening_rules['fields'] ?? [], 'key');
+            $allowedKeys = array_column(ApplicantScreening::declaredFields($locked->vacancy->screening_rules), 'key');
             $data['answers'] = array_intersect_key($data['answers'], array_flip($allowedKeys));
             $byVacancy = VacancyEvaluationWorkflow::configured($locked->vacancy);
             if ($byVacancy) {
@@ -184,8 +184,14 @@ class ApplicationController extends Controller
             $screening->assertEligible($locked);
             $file = $request->file('file');
             $key = $request->string('requirement_key')->toString();
-            if (! in_array($key, array_column($screening->documents($locked), 'key'), true)) {
+            $requirements = array_column($screening->documents($locked), null, 'key');
+            if (! isset($requirements[$key])) {
                 throw ValidationException::withMessages(['requirement_key' => 'El requisito cambió. Actualiza la página antes de adjuntar el documento.']);
+            }
+            if ($key !== ApplicantScreening::LICENSE_DOCUMENT_KEY
+                && ($requirements[ApplicantScreening::LICENSE_DOCUMENT_KEY]['section'] ?? null) === 'perfil'
+                && ! $locked->documents()->where('requirement_key', ApplicantScreening::LICENSE_DOCUMENT_KEY)->exists()) {
+                throw ValidationException::withMessages(['application' => 'Adjunta tu constancia de habilitación en Datos y perfil antes de continuar.']);
             }
             $old = $locked->documents()->where('requirement_key', $key)->first();
             $path = $file->store('expedientes/'.$locked->id, 'local');
@@ -226,11 +232,11 @@ class ApplicationController extends Controller
             $workflow->assertOpen($call);
             abort_unless($locked->status === 'BORRADOR' && VacancyEvaluationWorkflow::configured($locked->vacancy), 409);
             $criteria = VacancyEvaluationWorkflow::criteria($locked->vacancy);
-            $reusableKeys = array_filter(
-                array_column($screening->documents($locked), 'key'),
-                fn (string $key): bool => in_array(ApplicantScreening::documentSection($key), ['administrativos', 'curriculo'], true)
-                    && $key !== 'bonificacion_discapacidad',
-            );
+            $reusableKeys = array_column(array_filter(
+                $screening->documents($locked),
+                fn (array $requirement): bool => in_array($requirement['section'], ['administrativos', 'curriculo'], true)
+                    && $requirement['key'] !== 'bonificacion_discapacidad',
+            ), 'key');
             foreach ($data['merits'] as $index => $entry) {
                 if (! isset($criteria[$entry['criterion']])) {
                     throw ValidationException::withMessages(["merits.$index.criterion" => 'Elige un criterio de esta plaza.']);
@@ -307,6 +313,7 @@ class ApplicationController extends Controller
         $application->load('vacancy', 'recruitmentCall', 'documents');
         $requirements = array_column($screening->documents($application), null, 'key');
         $positions = array_flip(collect($requirements)->sortBy(fn (array $requirement): int => match ($requirement['section']) {
+            'perfil' => -1,
             'administrativos' => 0,
             'curriculo' => 1,
             'meritos' => 2,
