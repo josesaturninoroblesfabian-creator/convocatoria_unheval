@@ -12,7 +12,7 @@ const props = defineProps({
     call: Object,
     vacancy: Object,
     contractHours: Object,
-    faculties: Array,
+    academicCatalog: Object,
     hasEvaluation: Boolean,
     maxRequirements: Number,
 });
@@ -28,6 +28,8 @@ const form = useForm({
     ...(!props.call
         ? {
               modality: "NOMBRAMIENTO",
+              disclosure_starts_at: "",
+              disclosure_ends_at: "",
               opens_at: "",
               closes_at: "",
               is_demo: true,
@@ -52,11 +54,87 @@ const form = useForm({
 const contract = computed(
     () => (props.call?.modality ?? form.modality) === "CONTRATO",
 );
+const faculties = computed(() => {
+    const options = Object.keys(props.academicCatalog);
+    const savedFaculty = props.vacancy?.faculty;
+    return savedFaculty ? [...new Set([...options, savedFaculty])] : options;
+});
+const schools = computed(() => {
+    const options = props.academicCatalog[form.faculty] ?? [];
+    if (form.faculty === props.vacancy?.faculty && props.vacancy.school) {
+        return [...new Set([...options, props.vacancy.school])];
+    }
+    return options;
+});
+function selectFaculty(event) {
+    form.faculty = event.target.value;
+    form.school = schools.value.length === 1 ? schools.value[0] : "";
+    form.clearErrors("faculty", "school");
+}
 const hours = computed(() => props.contractHours[form.category]);
 const rowKeys = {
     courses: form.courses.map(screeningRecordId),
     schedule: form.schedule.map(screeningRecordId),
 };
+const reviewStages = {
+    aptitude: "Revisión de aptitud",
+    external: "Evaluación de aspectos externos",
+    internal: "Evaluación de aspectos internos",
+};
+const pendingStages = computed(() =>
+    Object.entries(reviewStages).filter(
+        ([stage]) => !form.schedule.some((event) => event.stage === stage),
+    ),
+);
+const noticeTypes = [
+    { label: "Publicación de aptos y no aptos" },
+    { label: "Publicación de aspectos externos" },
+    { label: "Clase modelo y entrevista", purpose: "citacion" },
+    { label: "Publicación de resultados finales" },
+    { label: "Presentación de impugnaciones", purpose: "reclamo" },
+    { label: "Informe final de la comisión" },
+    { label: "Aprobación por el Consejo de Facultad" },
+    { label: "Remisión del acuerdo al Consejo Universitario" },
+    { label: "Acuerdo del Consejo Universitario" },
+];
+const selectedNotice = ref("");
+const scheduleGroups = computed(() => {
+    const entries = form.schedule.map((event, index) => ({ event, index }));
+    const phases = Object.keys(reviewStages);
+    return [
+        {
+            name: "Ventanas de evaluación del jurado",
+            entries: entries
+                .filter(({ event }) => event.stage)
+                .sort(
+                    (a, b) =>
+                        phases.indexOf(a.event.stage) -
+                        phases.indexOf(b.event.stage),
+                ),
+        },
+        {
+            name: "Avisos y actividades informativas",
+            entries: entries.filter(({ event }) => !event.stage),
+        },
+    ];
+});
+function addScheduleEvent(label = "", stage = null, purpose = null) {
+    addRow("schedule", {
+        label,
+        stage,
+        purpose,
+        starts_at: "",
+        ends_at: "",
+        detail: "",
+    });
+}
+function addNotice() {
+    const notice = noticeTypes.find(
+        (item) => item.label === selectedNotice.value,
+    );
+    addScheduleEvent(notice?.label, null, notice?.purpose);
+    selectedNotice.value = "";
+}
 const attachment = useForm({ name: "", file: null });
 const step = ref(1);
 const totalSteps = 4;
@@ -358,23 +436,47 @@ function removeDocument() {
                     </label>
                     <label
                         >Facultad
-                        <input
-                            v-model="form.faculty"
-                            list="facultades-plaza"
+                        <select
+                            :value="form.faculty"
                             required
-                            maxlength="180"
-                        />
-                        <datalist id="facultades-plaza">
+                            @change="selectFaculty"
+                            @invalid="step = 1"
+                        >
+                            <option value="" disabled>
+                                Selecciona una facultad
+                            </option>
                             <option
                                 v-for="faculty in faculties"
                                 :key="faculty"
                                 :value="faculty"
-                            />
-                        </datalist>
+                            >
+                                {{ faculty }}
+                            </option>
+                        </select>
                     </label>
                     <label
                         >Escuela profesional
-                        <input v-model="form.school" required maxlength="180" />
+                        <select
+                            v-model="form.school"
+                            required
+                            :disabled="!form.faculty"
+                            @invalid="step = 1"
+                        >
+                            <option value="" disabled>
+                                {{
+                                    form.faculty
+                                        ? "Selecciona una escuela profesional"
+                                        : "Selecciona primero la facultad"
+                                }}
+                            </option>
+                            <option
+                                v-for="school in schools"
+                                :key="school"
+                                :value="school"
+                            >
+                                {{ school }}
+                            </option>
+                        </select>
                     </label>
                     <label
                         >Código de registro AIRHSP
@@ -576,10 +678,35 @@ function removeDocument() {
                     <h2>4. Cronograma de la plaza</h2>
                 </div>
                 <template v-if="firstVacancy">
+                    <h3>Difusión de la convocatoria</h3>
                     <p class="muted">
-                        Indica cuándo se recibirán las postulaciones. Estas
-                        fechas se comparten con las demás plazas de la
-                        convocatoria. Hora de Perú.
+                        Después de publicar la convocatoria, sus plazas aparecen
+                        en el listado vigente a partir del inicio de difusión.
+                        Las fechas se comparten con todas las plazas. Hora de
+                        Perú.
+                    </p>
+                    <div class="form-grid">
+                        <label
+                            >Inicio de la difusión
+                            <input
+                                v-model="form.disclosure_starts_at"
+                                type="datetime-local"
+                                required
+                            />
+                        </label>
+                        <label
+                            >Fin de la difusión
+                            <input
+                                v-model="form.disclosure_ends_at"
+                                type="datetime-local"
+                                required
+                            />
+                        </label>
+                    </div>
+                    <h3 class="form-section">Inscripción digital</h3>
+                    <p class="muted">
+                        La inscripción debe quedar dentro del período de
+                        difusión. El cierre bloquea el envío de expedientes.
                     </p>
                     <div class="form-grid">
                         <label
@@ -600,107 +727,136 @@ function removeDocument() {
                         </label>
                     </div>
                 </template>
-                <p v-else class="notice">
+                <div v-else class="notice">
+                    <p v-if="call.disclosure_starts_at">
+                        <strong>Difusión de la convocatoria</strong><br />
+                        Del {{ date(call.disclosure_starts_at, true) }} al
+                        {{ date(call.disclosure_ends_at, true) }}. Hora de Perú.
+                    </p>
                     <strong>Inscripción digital de la convocatoria</strong
                     ><br />
                     Del {{ date(call.opens_at, true) }} al
                     {{ date(call.closes_at, true) }}. Hora de Perú.
-                </p>
-                <p class="muted">
-                    Puedes añadir actividades propias de esta plaza, como una
-                    clase modelo o la publicación de resultados. Si la plaza no
-                    tiene actividades propias, se verá el cronograma de la
-                    convocatoria.
-                </p>
-                <div
-                    v-for="(event, index) in form.schedule"
-                    :key="rowKeys.schedule[index]"
-                    class="entry-card"
-                >
-                    <div class="row between wrap">
-                        <strong>Actividad {{ index + 1 }}</strong>
-                        <button
-                            type="button"
-                            class="text-link"
-                            @click="removeRow('schedule', index)"
-                        >
-                            Quitar
-                        </button>
-                    </div>
-                    <label
-                        >Actividad
-                        <input
-                            v-model="event.label"
-                            maxlength="150"
-                            required
-                            placeholder="Ej. Clase modelo"
-                    /></label>
-                    <label>
-                        Ventana de revisión
-                        <select
-                            v-model="event.stage"
-                            @change="event.purpose = null"
-                        >
-                            <option :value="null">Actividad informativa</option>
-                            <option value="aptitude">Aptitud</option>
-                            <option value="external">Aspectos externos</option>
-                            <option value="internal">Aspectos internos</option>
-                        </select>
-                    </label>
-                    <label v-if="!event.stage">
-                        Tipo de aviso
-                        <select v-model="event.purpose">
-                            <option :value="null">Actividad general</option>
-                            <option value="citacion">
-                                Citación de aspectos internos
-                            </option>
-                            <option value="reclamo">Canal de reclamos</option>
-                        </select>
-                    </label>
-                    <div class="form-grid">
-                        <label
-                            >Fecha y hora de inicio
-                            <input
-                                v-model="event.starts_at"
-                                type="datetime-local"
-                                required
-                        /></label>
-                        <label
-                            >Fecha y hora de término <small>Opcional</small
-                            ><input
-                                v-model="event.ends_at"
-                                :required="Boolean(event.stage)"
-                                type="datetime-local"
-                                :min="event.starts_at || undefined"
-                        /></label>
-                    </div>
-                    <label
-                        >Indicaciones públicas
-                        <small v-if="!event.purpose">Opcional</small
-                        ><input
-                            v-model="event.detail"
-                            :required="Boolean(event.purpose)"
-                            maxlength="300"
-                            placeholder="Lugar, enlace o instrucciones"
-                    /></label>
                 </div>
-                <button
-                    v-if="form.schedule.length < 20"
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="
-                        addRow('schedule', {
-                            label: '',
-                            starts_at: '',
-                            ends_at: '',
-                            detail: '',
-                            stage: null,
-                            purpose: null,
-                        })
-                    "
+                <div
+                    v-for="(group, groupIndex) in scheduleGroups"
+                    :key="group.name"
+                    class="form-section"
                 >
-                    <Icon name="Plus" :size="16" /> Añadir actividad
-                </button>
+                    <h3>{{ group.name }}</h3>
+                    <p class="muted" v-if="groupIndex === 0">
+                        Programa aptitud, aspectos externos e internos en ese
+                        orden, después del cierre de inscripción. El inicio y el
+                        término controlan cuándo puede registrar la evaluación
+                        el jurado.
+                    </p>
+                    <p class="muted" v-else>
+                        Anuncia fechas de citación, publicaciones y trámites
+                        posteriores. Los resultados se hacen visibles cuando el
+                        gestor los publica.
+                    </p>
+                    <div
+                        v-for="{ event, index } in group.entries"
+                        :key="rowKeys.schedule[index]"
+                        class="entry-card"
+                    >
+                        <div class="row between wrap">
+                            <strong>{{
+                                event.stage
+                                    ? reviewStages[event.stage]
+                                    : "Aviso informativo"
+                            }}</strong>
+                            <button
+                                type="button"
+                                class="text-link"
+                                @click="removeRow('schedule', index)"
+                            >
+                                Quitar
+                            </button>
+                        </div>
+                        <label
+                            >Actividad
+                            <input
+                                v-model="event.label"
+                                maxlength="150"
+                                required
+                                placeholder="Ej. Clase modelo"
+                        /></label>
+                        <label v-if="!event.stage">
+                            Tipo de aviso
+                            <select v-model="event.purpose">
+                                <option :value="null">Actividad general</option>
+                                <option value="citacion">
+                                    Citación de aspectos internos
+                                </option>
+                                <option value="reclamo">
+                                    Canal de reclamos
+                                </option>
+                            </select>
+                        </label>
+                        <div class="form-grid">
+                            <label
+                                >Fecha y hora de inicio
+                                <input
+                                    v-model="event.starts_at"
+                                    type="datetime-local"
+                                    required
+                            /></label>
+                            <label
+                                >Fecha y hora de término
+                                <small v-if="!event.stage">Opcional</small
+                                ><input
+                                    v-model="event.ends_at"
+                                    :required="Boolean(event.stage)"
+                                    type="datetime-local"
+                                    :min="event.starts_at || undefined"
+                            /></label>
+                        </div>
+                        <label
+                            >Indicaciones públicas
+                            <small v-if="!event.purpose">Opcional</small
+                            ><input
+                                v-model="event.detail"
+                                :required="Boolean(event.purpose)"
+                                maxlength="300"
+                                placeholder="Lugar, enlace o instrucciones"
+                        /></label>
+                    </div>
+                    <div v-if="form.schedule.length < 20" class="row wrap">
+                        <template v-if="groupIndex === 0">
+                            <button
+                                v-for="[stage, title] in pendingStages"
+                                :key="stage"
+                                type="button"
+                                class="btn btn-outline btn-sm"
+                                @click="addScheduleEvent(title, stage)"
+                            >
+                                <Icon name="Plus" :size="16" /> {{ title }}
+                            </button>
+                        </template>
+                        <template v-else>
+                            <select
+                                v-model="selectedNotice"
+                                aria-label="Modelo de aviso"
+                            >
+                                <option value="">Otro aviso</option>
+                                <option
+                                    v-for="notice in noticeTypes"
+                                    :key="notice.label"
+                                >
+                                    {{ notice.label }}
+                                </option>
+                            </select>
+                            <button
+                                type="button"
+                                class="btn btn-outline btn-sm"
+                                @click="addNotice"
+                            >
+                                <Icon name="Plus" :size="16" /> Añadir aviso
+                            </button>
+                        </template>
+                    </div>
+                </div>
             </section>
 
             <div class="form-wizard-nav">

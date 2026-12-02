@@ -14,6 +14,17 @@ class StoreCallRequest extends FormRequest
         return $this->user()?->isManager() ?? false;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $call = $this->route('recruitmentCall');
+        if ($call) {
+            $this->mergeIfMissing([
+                'disclosure_starts_at' => $call->disclosure_starts_at?->toDateTimeString(),
+                'disclosure_ends_at' => $call->disclosure_ends_at?->toDateTimeString(),
+            ]);
+        }
+    }
+
     public function rules(): array
     {
         return [
@@ -25,6 +36,7 @@ class StoreCallRequest extends FormRequest
             'evaluation_mode' => ['nullable', Rule::in(['nombramiento_referencia'])],
             'opens_at' => ['required', 'date'],
             'closes_at' => ['required', 'date', 'after:opens_at'],
+            ...self::disclosureRules(),
             'schedule' => ['required', 'array', 'min:1', 'max:20'],
             'schedule.*' => ['array:label,date'],
             'schedule.*.label' => ['required', 'string', 'max:150'],
@@ -37,6 +49,14 @@ class StoreCallRequest extends FormRequest
             'rubric.*.name' => ['required', 'string', 'max:150'],
             'rubric.*.max' => ['required', 'numeric', 'min:0.001', 'max:100'],
             'is_demo' => ['required', 'boolean'],
+        ];
+    }
+
+    public static function disclosureRules(): array
+    {
+        return [
+            'disclosure_starts_at' => ['nullable', 'required_with:disclosure_ends_at', 'date', 'before_or_equal:opens_at'],
+            'disclosure_ends_at' => ['nullable', 'required_with:disclosure_starts_at', 'date', 'after_or_equal:closes_at'],
         ];
     }
 

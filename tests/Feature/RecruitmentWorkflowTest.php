@@ -304,6 +304,60 @@ class RecruitmentWorkflowTest extends TestCase
         $this->get('/resultados')->assertInertia(fn (Assert $page) => $page->has('calls', 1)->where('calls.0.vacancies.0.rows.0.reference', $app->reference)->where('calls.0.vacancies.0.rows.0.score', 70)->missing('calls.0.vacancies.0.rows.0.user')->missing('calls.0.vacancies.0.rows.0.applicant_snapshot'));
     }
 
+    public function test_disclosure_controls_public_visibility_without_changing_registration_dates(): void
+    {
+        $this->freezeTime();
+        $call = RecruitmentCall::factory()->create([
+            'disclosure_starts_at' => now()->addHour(),
+            'opens_at' => now()->addHours(2),
+            'closes_at' => now()->addHours(3),
+            'disclosure_ends_at' => now()->addHours(4),
+        ]);
+        $vacancy = Vacancy::factory()->for($call)->create();
+        $detail = route('vacancies.show', $vacancy);
+        $this->get($detail)->assertNotFound();
+        $this->get(route('portal', ['status' => 'todas']))
+            ->assertInertia(fn (Assert $page) => $page->where('vacancies.total', 0));
+
+        $this->travel(1)->hour();
+        $this->get($detail)->assertInertia(fn (Assert $page) => $page
+            ->where('vacancy.recruitment_call.accepting_applications', false));
+        $this->travel(1)->hour();
+        $this->get($detail)->assertInertia(fn (Assert $page) => $page
+            ->where('vacancy.recruitment_call.accepting_applications', true));
+        $this->travel(90)->minutes();
+        $this->get(route('portal'))->assertInertia(fn (Assert $page) => $page
+            ->where('vacancies.total', 1)->where('stats.open', 0));
+        $this->travel(1)->hour();
+        $this->get(route('portal'))->assertInertia(fn (Assert $page) => $page->where('vacancies.total', 0));
+        $this->get(route('portal', ['status' => 'cerradas']))
+            ->assertInertia(fn (Assert $page) => $page->where('vacancies.total', 1));
+        $this->get($detail)->assertOk();
+    }
+
+    public function test_archived_results_can_be_filtered_by_year_and_downloaded_as_public_csv(): void
+    {
+        $call = RecruitmentCall::factory()->create([
+            'title' => '=Convocatoria de prueba',
+            'status' => 'ARCHIVADA',
+            'results_published_at' => '2024-10-19 14:00:00',
+        ]);
+        $application = Application::factory()->received()->for($call)->create([
+            'status' => 'EVALUADA',
+            'applicant_snapshot' => ['name' => 'Nombre reservado del postulante'],
+        ]);
+        Evaluation::factory()->for($application)->create();
+        $pending = RecruitmentCall::factory()->evaluating()->create();
+        $this->get(route('results.download', $pending))->assertNotFound();
+        $this->get(route('results', ['year' => 2025]))->assertInertia(fn (Assert $page) => $page->has('calls', 0)->where('years', [2024]));
+        $this->get(route('results', ['year' => 2024]))->assertInertia(fn (Assert $page) => $page->has('calls', 1));
+        $response = $this->get(route('results.download', $call))->assertOk()->assertDownload("resultados-convocatoria-{$call->id}.csv");
+        $csv = $response->streamedContent();
+        $this->assertStringContainsString($application->reference, $csv);
+        $this->assertStringContainsString("'=Convocatoria de prueba", $csv);
+        $this->assertStringNotContainsString('Nombre reservado del postulante', $csv);
+    }
+
     public function test_finalization_refuses_pending_applications(): void
     {
         $this->freezeTime();

@@ -1,9 +1,16 @@
 <script setup>
+import { router } from "@inertiajs/vue3";
 import PublicLayout from "../Layouts/PublicLayout.vue";
 import Icon from "../Components/Icon.vue";
 import Badge from "../Components/Badge.vue";
-import { date } from "../lib/ui";
-defineProps({ calls: Array });
+import { date, url } from "../lib/ui";
+defineProps({ calls: Array, years: Array, year: Number });
+function filterYear(event) {
+    const year = event.target.value;
+    router.get(url("/resultados"), year ? { year } : {}, {
+        preserveScroll: true,
+    });
+}
 const referenceMode = "nombramiento_referencia";
 const outcomeLabels = {
     NO_SUPERA_EXTERNA: "No supera el mínimo externo",
@@ -25,11 +32,11 @@ function tied(rows, row) {
 }
 </script>
 <template>
-    <PublicLayout title="Resultados"
+    <PublicLayout title="Historial de resultados"
         ><div class="detail-heading">
             <div class="container">
                 <span class="eyebrow">TRANSPARENCIA DEL PROCESO</span>
-                <h1>Resultados de convocatorias</h1>
+                <h1>Historial de resultados</h1>
                 <p>
                     Consulta las evaluaciones consolidadas que han sido
                     publicadas.
@@ -37,9 +44,30 @@ function tied(rows, row) {
             </div>
         </div>
         <div class="container content-section">
+            <div v-if="years.length" class="panel">
+                <label
+                    >Año de publicación
+                    <select :value="year ?? ''" @change="filterYear">
+                        <option value="">Todos los años</option>
+                        <option
+                            v-for="option in years"
+                            :key="option"
+                            :value="option"
+                        >
+                            {{ option }}
+                        </option>
+                    </select>
+                </label>
+            </div>
             <div v-if="!calls.length" class="panel empty-state">
                 <Icon name="ClipboardCheck" :size="45" />
-                <h3>Aún no hay resultados publicados en este sistema</h3>
+                <h3>
+                    {{
+                        year
+                            ? "Sin resultados en " + year
+                            : "Aún no hay resultados publicados"
+                    }}
+                </h3>
                 <p>
                     Los cuadros estarán disponibles cuando el gestor finalice la
                     evaluación de una convocatoria.
@@ -53,12 +81,26 @@ function tied(rows, row) {
                     <Icon name="ArrowUpRight" :size="17"
                 /></a>
             </div>
-            <section v-for="c in calls" :key="c.id" class="panel">
+            <section
+                v-for="c in calls"
+                :id="'convocatoria-' + c.id"
+                :key="c.id"
+                class="panel"
+            >
                 <div class="row between wrap">
                     <h2>{{ c.title }}</h2>
-                    <span class="muted"
-                        >Publicado: {{ date(c.published_at, true) }}</span
-                    >
+                    <div class="row wrap">
+                        <span class="muted"
+                            >Publicado el {{ date(c.published_at, true) }}</span
+                        >
+                        <a
+                            :href="url('/resultados/' + c.id + '/descargar')"
+                            class="btn btn-outline btn-sm"
+                        >
+                            <Icon name="Download" :size="16" /> Descargar CSV
+                            para Excel
+                        </a>
+                    </div>
                 </div>
                 <div v-if="c.is_demo" class="notice">
                     Resultados de demostración, sin validez oficial.

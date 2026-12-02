@@ -47,6 +47,8 @@ const form = useForm({
     modality: props.call?.modality || "NOMBRAMIENTO",
     opens_at: localDate(props.call?.opens_at),
     closes_at: localDate(props.call?.closes_at),
+    disclosure_starts_at: localDate(props.call?.disclosure_starts_at),
+    disclosure_ends_at: localDate(props.call?.disclosure_ends_at),
     is_demo: props.call?.is_demo ?? true,
     schedule: props.call?.schedule || [
         {
@@ -175,21 +177,42 @@ function loadStandardSchedule() {
             <section class="panel">
                 <div class="panel-heading">
                     <Icon name="CalendarDays" />
-                    <h2>Fechas de inscripción</h2>
+                    <h2>Difusión e inscripción</h2>
                 </div>
                 <p class="muted">
-                    Hora de Perú (UTC−5). El servidor verifica estas fechas al
-                    guardar y al enviar cada expediente.
+                    Hora de Perú. La difusión define la presencia en el listado
+                    vigente. La inscripción define el plazo para enviar
+                    expedientes.
                 </p>
                 <div class="form-grid">
                     <label
-                        >Inicio<input
+                        >Inicio de la difusión
+                        <input
+                            v-model="form.disclosure_starts_at"
+                            type="datetime-local"
+                            step="1"
+                            :required="Boolean(form.disclosure_ends_at)"
+                        />
+                    </label>
+                    <label
+                        >Fin de la difusión
+                        <input
+                            v-model="form.disclosure_ends_at"
+                            type="datetime-local"
+                            step="1"
+                            :required="Boolean(form.disclosure_starts_at)"
+                        />
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label
+                        >Apertura de la inscripción<input
                             v-model="form.opens_at"
                             type="datetime-local"
                             step="1"
                             required /></label
                     ><label
-                        >Cierre<input
+                        >Cierre de la inscripción<input
                             v-model="form.closes_at"
                             type="datetime-local"
                             step="1"

@@ -6,6 +6,7 @@ use App\Models\RecruitmentCall;
 use App\Models\Vacancy;
 use App\Services\ApplicantScreening;
 use App\Services\VacancyEvaluationWorkflow;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -17,7 +18,7 @@ class PortalController extends Controller
     public function index(Request $request): Response
     {
         $filters = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'faculty' => ['nullable', 'string', 'max:180'], 'status' => ['nullable', 'in:abiertas,cerradas,todas']]);
-        $query = Vacancy::query()->with('recruitmentCall')->whereHas('recruitmentCall', fn ($q) => $q->where('status', '!=', 'BORRADOR'));
+        $query = Vacancy::query()->with('recruitmentCall')->whereHas('recruitmentCall', fn ($q) => $q->publiclyVisible());
         if (! empty($filters['q'])) {
             $term = $filters['q'];
             $query->where(fn ($q) => $q->where('school', 'like', "%{$term}%")->orWhere('airhsp', 'like', "%{$term}%")->orWhere('faculty', 'like', "%{$term}%")->orWhereHas('recruitmentCall', fn ($call) => $call->where('title', 'like', "%{$term}%")->orWhere('code', 'like', "%{$term}%")));
@@ -26,19 +27,32 @@ class PortalController extends Controller
             $query->where('faculty', $filters['faculty']);
         }
         if (($filters['status'] ?? 'abiertas') === 'abiertas') {
-            $query->whereHas('recruitmentCall', fn ($q) => $q->where('status', 'PUBLICADA')->where('closes_at', '>=', now()));
+            $query->whereHas('recruitmentCall', fn ($q) => $q->inDisclosure());
         }
         if (($filters['status'] ?? 'abiertas') === 'cerradas') {
-            $query->whereHas('recruitmentCall', fn ($q) => $q->where(fn ($q) => $q->where('closes_at', '<', now())->orWhereIn('status', ['EN_EVALUACION', 'FINALIZADA', 'ARCHIVADA'])));
+            $query->whereDoesntHave('recruitmentCall', fn ($q) => $q->inDisclosure());
         }
 
-        return Inertia::render('Portal', ['vacancies' => $query->orderByDesc('id')->paginate(8)->withQueryString(), 'filters' => $filters, 'faculties' => Vacancy::whereHas('recruitmentCall', fn ($q) => $q->where('status', '!=', 'BORRADOR'))->distinct()->orderBy('faculty')->pluck('faculty'), 'stats' => ['open' => RecruitmentCall::where('status', 'PUBLICADA')->where('opens_at', '<=', now())->where('closes_at', '>=', now())->count(), 'vacancies' => Vacancy::whereHas('recruitmentCall', fn ($q) => $q->where('status', 'PUBLICADA')->where('opens_at', '<=', now())->where('closes_at', '>=', now()))->count(), 'faculties' => Vacancy::whereHas('recruitmentCall', fn ($q) => $q->where('status', '!=', 'BORRADOR'))->distinct()->count('faculty')]]);
+        $publishedVacancies = Vacancy::whereHas('recruitmentCall', fn ($q) => $q->publiclyVisible());
+        $open = RecruitmentCall::publiclyVisible()->where('status', 'PUBLICADA')
+            ->where('opens_at', '<=', now())->where('closes_at', '>=', now()->startOfSecond());
+
+        return Inertia::render('Portal', [
+            'vacancies' => $query->orderByDesc('id')->paginate(8)->withQueryString(),
+            'filters' => $filters,
+            'faculties' => (clone $publishedVacancies)->distinct()->orderBy('faculty')->pluck('faculty'),
+            'stats' => [
+                'open' => $open->count(),
+                'vacancies' => Vacancy::whereIn('recruitment_call_id', $open->select('id'))->count(),
+                'faculties' => $publishedVacancies->distinct()->count('faculty'),
+            ],
+        ]);
     }
 
     public function show(Request $request, Vacancy $vacancy): Response
     {
         $vacancy->load('recruitmentCall');
-        abort_if($vacancy->recruitmentCall->status === 'BORRADOR', 404);
+        abort_unless($vacancy->recruitmentCall->isPubliclyVisible(), 404);
 
         $application = $request->user()?->role === 'postulante'
             ? $request->user()->applications()->where('recruitment_call_id', $vacancy->recruitment_call_id)->first(['id', 'vacancy_id', 'submitted_at']) : null;
@@ -54,7 +68,7 @@ class PortalController extends Controller
 
     public function vacancyDocument(Request $request, Vacancy $vacancy, string $document): StreamedResponse
     {
-        abort_unless($vacancy->recruitmentCall->status !== 'BORRADOR' || $request->user()?->isManager(), 404);
+        abort_unless($vacancy->recruitmentCall->isPubliclyVisible() || $request->user()?->isManager(), 404);
         $attachment = collect($vacancy->attached_documents)->firstWhere('id', $document);
         $disk = Storage::disk('local');
         abort_unless($attachment && $disk->exists($attachment['path']), 404);
@@ -68,15 +82,88 @@ class PortalController extends Controller
 
     public function call(RecruitmentCall $recruitmentCall): Response
     {
-        abort_if($recruitmentCall->status === 'BORRADOR', 404);
+        abort_unless($recruitmentCall->isPubliclyVisible(), 404);
 
         return Inertia::render('Call', ['call' => $recruitmentCall->load('vacancies')]);
     }
 
-    public function results(): Response
+    public function results(Request $request): Response
     {
-        $calls = RecruitmentCall::whereNotNull('results_published_at')->whereIn('status', ['FINALIZADA', 'ARCHIVADA'])->with(['vacancies.applications' => fn ($q) => $q->whereNotNull('submitted_at')->with('evaluations')])->get();
-        $data = $calls->map(fn ($call) => [
+        $year = $request->validate(['year' => ['nullable', 'integer', 'between:1900,9999']])['year'] ?? null;
+        $published = $this->publishedResults();
+        $years = (clone $published)->orderByDesc('results_published_at')->get(['results_published_at'])
+            ->map(fn (RecruitmentCall $call): int => $call->results_published_at->year)->unique()->values();
+        $calls = $published->when($year, fn (Builder $query) => $query->whereYear('results_published_at', $year))
+            ->with(['vacancies.applications' => fn ($query) => $query->whereNotNull('submitted_at')->with('evaluations')])
+            ->latest('results_published_at')->orderByDesc('id')->get();
+
+        return Inertia::render('Results', [
+            'calls' => $calls->map($this->resultData(...)),
+            'years' => $years,
+            'year' => $year === null ? null : (int) $year,
+        ]);
+    }
+
+    public function downloadResults(RecruitmentCall $recruitmentCall): StreamedResponse
+    {
+        $call = $this->publishedResults()->findOrFail($recruitmentCall->id);
+        $data = $this->resultData($call);
+
+        return response()->streamDownload(function () use ($call, $data): void {
+            $output = fopen('php://output', 'wb');
+            fwrite($output, "\xEF\xBB\xBF");
+            fputcsv($output, ['Convocatoria', 'Fecha de publicación (Perú)', 'Tipo de proceso', 'Escuela profesional', 'AIRHSP', 'Expediente', 'Estado', 'Aspectos externos', 'Aspectos internos', 'Puntaje final', 'Resultado', 'Desempate'], ';', '"', '');
+            foreach ($data['vacancies'] as $vacancy) {
+                foreach ($vacancy['rows'] ?: [null] as $row) {
+                    $columns = [
+                        $call->title,
+                        $call->results_published_at->format('d/m/Y H:i'),
+                        $call->is_demo ? 'Demostración' : 'Institucional',
+                        $vacancy['school'],
+                        $vacancy['airhsp'],
+                        $row['reference'] ?? '',
+                        match ($row['status'] ?? null) {
+                            'NO_APTO' => 'No apto',
+                            'EVALUADA' => 'Evaluada',
+                            null => 'Sin expedientes recibidos',
+                            default => $row['status'],
+                        },
+                        $row['outcome']['external'] ?? '',
+                        $row['outcome']['internal'] ?? '',
+                        $row['score'] ?? '',
+                        match (true) {
+                            $vacancy['by_vacancy'] && ($row['winner'] ?? false) => 'Ganador',
+                            ($row['outcome']['stage'] ?? null) === 'SUPERA_MINIMOS' => 'Supera los mínimos',
+                            ($row['outcome']['stage'] ?? null) === 'NO_SUPERA_EXTERNA' => 'No supera el mínimo externo',
+                            ($row['outcome']['stage'] ?? null) === 'NO_SUPERA_INTERNA' => 'No supera el mínimo interno',
+                            ($row['outcome']['stage'] ?? null) === 'NO_SUPERA_TOTAL' => 'No supera el mínimo total',
+                            default => '',
+                        },
+                        match ($row['tie_breaker'] ?? null) {
+                            'doctor' => 'Grado de Doctor',
+                            'pending' => 'Pendiente de la comisión',
+                            default => '',
+                        },
+                    ];
+                    $columns = array_map(fn ($value) => is_string($value) && preg_match('/^(?:[\t\r\n]|\s*[=+@-])/u', $value) ? "'".$value : $value, $columns);
+                    fputcsv($output, $columns, ';', '"', '');
+                }
+            }
+            fclose($output);
+        }, "resultados-convocatoria-{$call->id}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function publishedResults(): Builder
+    {
+        return RecruitmentCall::publiclyVisible()->whereNotNull('results_published_at')
+            ->whereIn('status', ['FINALIZADA', 'ARCHIVADA']);
+    }
+
+    private function resultData(RecruitmentCall $call): array
+    {
+        $call->loadMissing(['vacancies.applications' => fn ($query) => $query->whereNotNull('submitted_at')->with('evaluations')]);
+
+        return [
             'id' => $call->id,
             'title' => $call->title,
             'is_demo' => $call->is_demo,
@@ -144,9 +231,7 @@ class PortalController extends Controller
                     'rows' => $rows,
                 ];
             }),
-        ]);
-
-        return Inertia::render('Results', ['calls' => $data]);
+        ];
     }
 
     public function help(): Response

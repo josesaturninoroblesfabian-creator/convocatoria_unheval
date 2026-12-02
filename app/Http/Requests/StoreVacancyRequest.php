@@ -37,16 +37,25 @@ class StoreVacancyRequest extends FormRequest
         $call = $this->route('recruitmentCall') ?? $vacancy?->recruitmentCall;
         $contract = $this->isContract();
         $first = $this->isFirstVacancy();
+        $catalog = config('academic_catalog');
+        $faculty = $this->input('faculty');
+        $faculties = array_keys($catalog);
+        $schools = is_string($faculty) ? ($catalog[$faculty] ?? []) : [];
+        if ($vacancy !== null && $faculty === $vacancy->faculty) {
+            $faculties[] = $vacancy->faculty;
+            $schools[] = $vacancy->school;
+        }
 
         return [
             ...($first ? [
                 'modality' => ['required', Rule::in(['NOMBRAMIENTO', 'CONTRATO'])],
                 'opens_at' => ['required', 'date_format:Y-m-d\TH:i'],
                 'closes_at' => ['required', 'date_format:Y-m-d\TH:i', 'after:opens_at'],
+                ...StoreCallRequest::disclosureRules(),
                 'is_demo' => ['required', 'boolean'],
             ] : [...ConfigureScreeningRequest::configurationRules(), ...self::requirementRules()]),
-            'faculty' => ['required', 'string', 'max:180'],
-            'school' => ['required', 'string', 'max:180'],
+            'faculty' => ['required', 'string', 'max:180', Rule::in($faculties)],
+            'school' => ['required', 'string', 'max:180', Rule::in($schools)],
             'airhsp' => ['required', 'string', 'max:30', Rule::unique('vacancies')->where('recruitment_call_id', $call?->id)->ignore($vacancy)],
             'cap' => ['required', 'string', 'max:30'],
             'category' => ['required', Rule::in($contract ? array_keys(Vacancy::CONTRACT_HOURS) : ['AUXILIAR', 'ASOCIADO', 'PRINCIPAL'])],
@@ -64,6 +73,14 @@ class StoreVacancyRequest extends FormRequest
         ];
     }
 
+    public function messages(): array
+    {
+        return [
+            'faculty.in' => 'Selecciona una facultad del catálogo de la UNHEVAL.',
+            'school.in' => 'Selecciona una escuela profesional de la facultad elegida.',
+        ];
+    }
+
     public static function scheduleRules(): array
     {
         return [
@@ -73,7 +90,7 @@ class StoreVacancyRequest extends FormRequest
             'schedule.*.purpose' => ['nullable', Rule::in(['citacion', 'reclamo']), 'prohibits:schedule.*.stage'],
             'schedule.*.label' => ['required', 'string', 'max:150'],
             'schedule.*.starts_at' => ['required', 'date_format:Y-m-d\TH:i'],
-            'schedule.*.ends_at' => ['nullable', 'date_format:Y-m-d\TH:i', 'after_or_equal:schedule.*.starts_at'],
+            'schedule.*.ends_at' => ['nullable', 'required_with:schedule.*.stage', 'date_format:Y-m-d\TH:i', 'after_or_equal:schedule.*.starts_at'],
             'schedule.*.detail' => ['required_if:schedule.*.purpose,citacion,reclamo', 'nullable', 'string', 'max:300'],
         ];
     }

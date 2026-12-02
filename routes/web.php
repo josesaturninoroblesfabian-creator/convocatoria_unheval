@@ -18,6 +18,7 @@ Route::get('/convocatorias/{recruitmentCall}', [PortalController::class, 'call']
 Route::get('/plazas/{vacancy}', [PortalController::class, 'show'])->name('vacancies.show');
 Route::get('/plazas/{vacancy}/documentos/{document}', [PortalController::class, 'vacancyDocument'])->whereUuid('document')->name('vacancies.documents.show');
 Route::get('/resultados', [PortalController::class, 'results'])->name('results');
+Route::get('/resultados/{recruitmentCall}/descargar', [PortalController::class, 'downloadResults'])->name('results.download');
 Route::get('/ayuda', [PortalController::class, 'help'])->name('help');
 Route::middleware('guest')->group(function () {
     Route::get('/ingresar', [AuthController::class, 'login'])->name('login');

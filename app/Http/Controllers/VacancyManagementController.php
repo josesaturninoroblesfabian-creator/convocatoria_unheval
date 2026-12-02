@@ -33,7 +33,7 @@ class VacancyManagementController extends Controller
     {
         $vacancy = DB::transaction(function () use ($request): Vacancy {
             $call = RecruitmentCall::create([
-                ...$request->safe()->only(['modality', 'opens_at', 'closes_at', 'is_demo']),
+                ...$request->safe()->only(['modality', 'opens_at', 'closes_at', 'is_demo', 'disclosure_starts_at', 'disclosure_ends_at']),
                 'code' => 'CONV-'.now()->year.'-'.Str::ulid(),
                 'title' => 'Convocatoria docente · '.$request->validated('school'),
                 'description' => 'Consulta las fichas de las plazas, sus requisitos y los documentos del proceso.',
@@ -43,7 +43,7 @@ class VacancyManagementController extends Controller
             ]);
             AuditEvent::record('CONVOCATORIA_CREADA', $call);
 
-            return $this->createVacancy($call, $request->safe()->except(['modality', 'opens_at', 'closes_at', 'is_demo']));
+            return $this->createVacancy($call, $request->safe()->except(['modality', 'opens_at', 'closes_at', 'is_demo', 'disclosure_starts_at', 'disclosure_ends_at']));
         });
 
         return redirect()->route('management.vacancies.edit', $vacancy)->with('success', 'Primera plaza y convocatoria guardadas en borrador. Puedes adjuntar los PDF de la plaza.');
@@ -300,12 +300,12 @@ class VacancyManagementController extends Controller
         abort_if($call && $call->status !== 'BORRADOR', 409);
 
         return Inertia::render('VacancyForm', [
-            'call' => $call?->only('id', 'code', 'title', 'modality', 'opens_at', 'closes_at'),
+            'call' => $call?->only('id', 'code', 'title', 'modality', 'opens_at', 'closes_at', 'disclosure_starts_at', 'disclosure_ends_at'),
             'vacancy' => $vacancy,
             'hasEvaluation' => $vacancy?->external_evaluation !== null || $vacancy?->internal_evaluation !== null,
             'contractHours' => Vacancy::CONTRACT_HOURS,
             'maxRequirements' => StoreVacancyRequest::MAX_REQUIREMENTS,
-            'faculties' => Vacancy::query()->distinct()->orderBy('faculty')->pluck('faculty'),
+            'academicCatalog' => config('academic_catalog'),
         ]);
     }
 

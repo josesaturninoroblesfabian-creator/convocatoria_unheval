@@ -131,12 +131,12 @@ function tab(value) {
                     :class="{ active: status === 'abiertas' }"
                     @click="tab('abiertas')"
                 >
-                    Vigentes y próximas <span>{{ stats.open }}</span></button
+                    En difusión</button
                 ><button
                     :class="{ active: status === 'cerradas' }"
                     @click="tab('cerradas')"
                 >
-                    Cerradas e históricas</button
+                    Histórico de plazas</button
                 ><button
                     :class="{ active: status === 'todas' }"
                     @click="tab('todas')"

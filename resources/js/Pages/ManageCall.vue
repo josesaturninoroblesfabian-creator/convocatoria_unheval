@@ -185,6 +185,12 @@ function resolveRecusal(recusal) {
                 </div>
             </div>
             <div class="call-dates">
+                <template v-if="call.disclosure_starts_at">
+                    <small>Inicio de difusión</small>
+                    <b>{{ date(call.disclosure_starts_at, true) }}</b>
+                    <small>Fin de difusión</small>
+                    <b>{{ date(call.disclosure_ends_at, true) }}</b>
+                </template>
                 <small>Inicio de inscripción</small
                 ><b>{{ date(call.opens_at, true) }}</b
                 ><small>Cierre de inscripción</small

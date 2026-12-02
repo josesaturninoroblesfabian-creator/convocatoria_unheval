@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\RecruitmentCall;
 use App\Models\User;
+use App\Models\Vacancy;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -16,13 +17,20 @@ class VacancyManagementTest extends TestCase
         $manager = User::factory()->manager()->create();
         $this->actingAs($manager)->get(route('management.calls.create'))->assertInertia(fn (Assert $page) => $page
             ->component('VacancyForm')->where('call', null)->where('vacancy', null)
+            ->has('academicCatalog', 14)
+            ->where('academicCatalog.Medicina', ['Medicina Humana', 'Odontología'])
         );
         $data = [...$this->profile(), 'modality' => 'CONTRATO', 'is_demo' => true, 'opens_at' => '2026-11-10T09:00', 'closes_at' => '2026-11-12T17:00'];
         $this->post(route('management.calls.first-vacancy'), $data)->assertSessionHasErrors('category');
+        $this->post(route('management.calls.first-vacancy'), [...$data, 'category' => 'DC A2', 'school' => 'Odontología'])
+            ->assertSessionHasErrors(['school' => 'Selecciona una escuela profesional de la facultad elegida.']);
         $this->assertDatabaseCount('recruitment_calls', 0);
         $this->assertDatabaseCount('vacancies', 0);
 
-        $response = $this->post(route('management.calls.first-vacancy'), [...$data, 'category' => 'DC A2', 'status' => 'PUBLICADA']);
+        $data = [...$data, 'category' => 'DC A2', 'disclosure_starts_at' => '2026-11-08T08:00', 'disclosure_ends_at' => '2026-11-12T18:00'];
+        $this->post(route('management.calls.first-vacancy'), [...$data, 'disclosure_ends_at' => '2026-11-11T09:00'])
+            ->assertSessionHasErrors('disclosure_ends_at');
+        $response = $this->post(route('management.calls.first-vacancy'), [...$data, 'status' => 'PUBLICADA']);
         $call = RecruitmentCall::sole();
         $vacancy = $call->vacancies()->sole();
         $response->assertRedirect(route('management.vacancies.edit', $vacancy));
@@ -30,6 +38,8 @@ class VacancyManagementTest extends TestCase
         $this->assertSame('CONTRATO', $call->modality);
         $this->assertSame('Convocatoria docente · Turismo y Hotelería', $call->title);
         $this->assertSame('2026-11-10 09:00', $call->opens_at->format('Y-m-d H:i'));
+        $this->assertSame('2026-11-08 08:00', $call->disclosure_starts_at->format('Y-m-d H:i'));
+        $this->assertSame('2026-11-12 18:00', $call->disclosure_ends_at->format('Y-m-d H:i'));
         $this->assertSame([], $call->rubric);
         $this->assertSame('DC A2', $vacancy->category);
         $this->assertSame(16, $vacancy->weekly_hours);
@@ -48,6 +58,23 @@ class VacancyManagementTest extends TestCase
         $this->assertSame([], $call->fresh()->rubric);
         $this->get(route('management.vacancies.internal.edit', $vacancy))
             ->assertInertia(fn (Assert $page) => $page->where('template.minimum', 26));
+    }
+
+    public function test_editing_a_draft_preserves_its_original_faculty_and_school_pair(): void
+    {
+        $call = RecruitmentCall::factory()->draft()->create();
+        $vacancy = Vacancy::factory()->for($call)->create([
+            'faculty' => 'Medicina Humana',
+            'school' => 'Medicina Humana',
+        ]);
+        $endpoint = route('management.vacancies.update', $vacancy);
+        $profile = [...$this->profile(), 'faculty' => $vacancy->faculty, 'school' => $vacancy->school];
+
+        $this->actingAs(User::factory()->manager()->create())
+            ->put($endpoint, $profile)->assertSessionHas('success');
+        $this->put($endpoint, [...$profile, 'school' => 'Odontología'])->assertSessionHasErrors('school');
+        $this->put($endpoint, [...$profile, 'faculty' => 'Medicina', 'school' => 'Odontología'])->assertSessionHas('success');
+        $this->assertSame('Odontología', $vacancy->fresh()->school);
     }
 
     public function test_new_call_continues_to_first_vacancy_then_to_its_own_evaluation_settings(): void

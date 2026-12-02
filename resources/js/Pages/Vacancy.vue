@@ -347,7 +347,33 @@ function apply() {
                         <Icon name="CalendarDays" />
                         <h2>Cronograma</h2>
                     </div>
-                    <div v-if="timeline.length" class="timeline">
+                    <div class="timeline">
+                        <div
+                            v-if="vacancy.recruitment_call.disclosure_starts_at"
+                        >
+                            <span></span>
+                            <div>
+                                <strong>Difusión de la convocatoria</strong>
+                                <p>
+                                    Del
+                                    {{
+                                        date(
+                                            vacancy.recruitment_call
+                                                .disclosure_starts_at,
+                                            true,
+                                        )
+                                    }}
+                                    al
+                                    {{
+                                        date(
+                                            vacancy.recruitment_call
+                                                .disclosure_ends_at,
+                                            true,
+                                        )
+                                    }}
+                                </p>
+                            </div>
+                        </div>
                         <div>
                             <span></span>
                             <div>
@@ -385,7 +411,7 @@ function apply() {
                             </div>
                         </div>
                     </div>
-                    <div v-else class="timeline">
+                    <div v-if="!timeline.length" class="timeline">
                         <div
                             v-for="(s, i) in vacancy.recruitment_call.schedule"
                             :key="i"
@@ -397,6 +423,17 @@ function apply() {
                             </div>
                         </div>
                     </div>
+                    <a
+                        v-if="vacancy.recruitment_call.results_published_at"
+                        class="text-link"
+                        :href="
+                            url(
+                                '/resultados#convocatoria-' +
+                                    vacancy.recruitment_call.id,
+                            )
+                        "
+                        >Consultar resultados finales</a
+                    >
                 </section>
             </div>
             <aside>
