@@ -190,43 +190,70 @@ const aptitude = useForm({
                       : "maestro",
           },
 });
+const aptitudeStep = ref(1);
+const aptitudeWizard = ref(null);
+const aptitudeSteps = [
+    { id: "configuracion-perfil", title: "Datos y perfil" },
+    { id: "configuracion-folder-a", title: "Fólder A" },
+    { id: "configuracion-folder-b", title: "Fólder B" },
+];
 const bonusKey = "bonificacion_discapacidad";
 const syllabusKey = "silabo_interno";
 const isSyllabus = (key) =>
     key === "silabo" ||
     key === syllabusKey ||
     key.startsWith(`${syllabusKey}_`);
+const curriculumKeys = computed(() => new Set(props.curriculumRequirementKeys));
+const belongsToFolderB = (key) =>
+    isSyllabus(key) || curriculumKeys.value.has(key);
+function navigateAptitudeStep(number) {
+    aptitudeStep.value = number;
+    aptitudeWizard.value?.focus();
+    aptitudeWizard.value?.scrollIntoView({ block: "start" });
+}
+function saveAptitude() {
+    aptitude.put(url(vacancyPath.value + "/aptitud"), {
+        preserveScroll: true,
+        onError: (errors) => {
+            const firstField = Object.keys(errors)[0];
+            if (firstField?.startsWith("screening_rules")) {
+                navigateAptitudeStep(1);
+            } else if (firstField?.startsWith("requirements")) {
+                const index = firstField.split(".")[1];
+                const requirement = aptitude.requirements[index];
+                navigateAptitudeStep(
+                    requirement && belongsToFolderB(requirement.key) ? 3 : 2,
+                );
+            }
+        },
+    });
+}
 const documentSteps = computed(() => {
     const entries = aptitude.requirements.map((item, index) => ({
         item,
         index,
     }));
-    const curriculumKeys = new Set(props.curriculumRequirementKeys);
     const curriculum = entries.filter(({ item }) =>
-        curriculumKeys.has(item.key),
+        curriculumKeys.value.has(item.key),
     );
 
     return [
         {
-            id: "configuracion-folder-a",
+            ...aptitudeSteps[1],
             number: 2,
-            title: "Fólder A",
             icon: "ClipboardCheck",
             syllabus: false,
             groups: [
                 {
                     entries: entries.filter(
-                        ({ item }) =>
-                            !isSyllabus(item.key) &&
-                            !curriculumKeys.has(item.key),
+                        ({ item }) => !belongsToFolderB(item.key),
                     ),
                 },
             ],
         },
         {
-            id: "configuracion-folder-b",
+            ...aptitudeSteps[2],
             number: 3,
-            title: "Fólder B",
             icon: "BookOpen",
             syllabus: true,
             groups: [
@@ -1089,32 +1116,35 @@ function removeDocument() {
         <form
             v-if="vacancy"
             class="panel"
-            @submit.prevent="
-                aptitude.put(url(vacancyPath + '/aptitud'), {
-                    preserveScroll: true,
-                })
-            "
+            novalidate
+            @submit.prevent="saveAptitude"
         >
-            <h2>Requisitos y documentos de postulación</h2>
-            <Errors :errors="aptitude.errors" />
+            <h2 ref="aptitudeWizard" tabindex="-1" class="scroll-mt-6">
+                Requisitos y documentos de postulación
+            </h2>
             <nav
-                aria-label="Configuración de la postulación"
-                class="mt-4 grid gap-2 sm:grid-cols-3"
+                aria-label="Pasos de configuración de la postulación"
+                class="wizard-steps mt-4"
             >
-                <a href="#configuracion-perfil" class="btn btn-outline btn-sm"
-                    >1. Datos y perfil</a
+                <button
+                    v-for="(panel, index) in aptitudeSteps"
+                    :key="panel.id"
+                    type="button"
+                    :class="{ active: aptitudeStep === index + 1 }"
+                    :aria-current="
+                        aptitudeStep === index + 1 ? 'step' : undefined
+                    "
+                    :aria-controls="panel.id"
+                    @click="aptitudeStep = index + 1"
                 >
-                <a
-                    v-for="step in documentSteps"
-                    :key="step.id"
-                    :href="`#${step.id}`"
-                    class="btn btn-outline btn-sm"
-                >
-                    {{ step.number }}. {{ step.title }}
-                </a>
+                    <span aria-hidden="true">{{ index + 1 }}</span>
+                    {{ panel.title }}
+                </button>
             </nav>
+            <Errors :errors="aptitude.errors" />
             <section
-                id="configuracion-perfil"
+                v-show="aptitudeStep === 1"
+                :id="aptitudeSteps[0].id"
                 class="form-section scroll-mt-6"
                 aria-labelledby="titulo-configuracion-perfil"
             >
@@ -1131,6 +1161,7 @@ function removeDocument() {
             </section>
             <section
                 v-for="step in documentSteps"
+                v-show="aptitudeStep === step.number"
                 :id="step.id"
                 :key="step.id"
                 :aria-labelledby="`${step.id}-titulo`"
@@ -1143,9 +1174,9 @@ function removeDocument() {
                     </h3>
                 </div>
                 <p v-if="step.syllabus" class="muted">
-                    Aquí se adjunta el currículo documentado. Los méritos que
-                    puede declarar el postulante se definen en Aspectos
-                    externos.
+                    Con ambas rúbricas guardadas, el postulante puede declarar
+                    sus méritos aquí. Elige un criterio de Aspectos externos
+                    para cada mérito y adjunta o reutiliza su sustento.
                 </p>
                 <p v-else class="muted">
                     Configura los documentos y declaraciones que revisará el
@@ -1240,9 +1271,31 @@ function removeDocument() {
                     </button>
                 </div>
             </section>
-            <div class="row end">
-                <button class="btn btn-primary" :disabled="aptitude.processing">
-                    Guardar requisitos y documentos
+            <div class="form-wizard-nav">
+                <button
+                    type="button"
+                    class="btn btn-outline"
+                    :disabled="aptitudeStep === 1"
+                    @click="navigateAptitudeStep(aptitudeStep - 1)"
+                >
+                    <Icon name="ArrowLeft" :size="16" /> Anterior
+                </button>
+                <button
+                    v-if="aptitudeStep < aptitudeSteps.length"
+                    type="button"
+                    class="btn btn-primary"
+                    @click="navigateAptitudeStep(aptitudeStep + 1)"
+                >
+                    Siguiente <Icon name="ArrowRight" :size="16" />
+                </button>
+                <button
+                    v-else
+                    type="submit"
+                    class="btn btn-primary"
+                    :disabled="aptitude.processing"
+                >
+                    <Icon name="Save" :size="17" /> Guardar requisitos y
+                    documentos
                 </button>
             </div>
         </form>
