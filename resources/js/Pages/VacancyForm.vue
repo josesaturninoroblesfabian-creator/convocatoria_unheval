@@ -15,6 +15,7 @@ const props = defineProps({
     academicCatalog: Object,
     hasEvaluation: Boolean,
     usesLegacyScreeningScores: Boolean,
+    curriculumRequirementKeys: { type: Array, default: () => [] },
     maxRequirements: Number,
 });
 const firstVacancy = computed(() => !props.call);
@@ -195,21 +196,53 @@ const isSyllabus = (key) =>
     key === "silabo" ||
     key === syllabusKey ||
     key.startsWith(`${syllabusKey}_`);
-const documentGroups = computed(() => {
+const documentSteps = computed(() => {
     const entries = aptitude.requirements.map((item, index) => ({
         item,
         index,
     }));
+    const curriculumKeys = new Set(props.curriculumRequirementKeys);
+    const curriculum = entries.filter(({ item }) =>
+        curriculumKeys.has(item.key),
+    );
+
     return [
         {
-            title: "Fólder A · Documentos de aptitud",
+            id: "configuracion-folder-a",
+            number: 2,
+            title: "Fólder A",
+            icon: "ClipboardCheck",
             syllabus: false,
-            entries: entries.filter(({ item }) => !isSyllabus(item.key)),
+            groups: [
+                {
+                    entries: entries.filter(
+                        ({ item }) =>
+                            !isSyllabus(item.key) &&
+                            !curriculumKeys.has(item.key),
+                    ),
+                },
+            ],
         },
         {
-            title: "Sílabos para aspectos internos",
+            id: "configuracion-folder-b",
+            number: 3,
+            title: "Fólder B",
+            icon: "BookOpen",
             syllabus: true,
-            entries: entries.filter(({ item }) => isSyllabus(item.key)),
+            groups: [
+                ...(curriculum.length
+                    ? [
+                          {
+                              title: "Sustentos del perfil declarado",
+                              entries: curriculum,
+                          },
+                      ]
+                    : []),
+                {
+                    title: "Sílabos para aspectos internos",
+                    entries: entries.filter(({ item }) => isSyllabus(item.key)),
+                },
+            ],
         },
     ];
 });
@@ -1064,56 +1097,97 @@ function removeDocument() {
         >
             <h2>Requisitos y documentos de postulación</h2>
             <Errors :errors="aptitude.errors" />
-            <section class="form-section">
-                <h3>Comprobación del perfil mínimo</h3>
+            <nav
+                aria-label="Configuración de la postulación"
+                class="mt-4 grid gap-2 sm:grid-cols-3"
+            >
+                <a href="#configuracion-perfil" class="btn btn-outline btn-sm"
+                    >1. Datos y perfil</a
+                >
+                <a
+                    v-for="step in documentSteps"
+                    :key="step.id"
+                    :href="`#${step.id}`"
+                    class="btn btn-outline btn-sm"
+                >
+                    {{ step.number }}. {{ step.title }}
+                </a>
+            </nav>
+            <section
+                id="configuracion-perfil"
+                class="form-section scroll-mt-6"
+                aria-labelledby="titulo-configuracion-perfil"
+            >
+                <div class="panel-heading">
+                    <Icon name="Users" />
+                    <h3 id="titulo-configuracion-perfil" class="mb-0!">
+                        1. Datos y perfil
+                    </h3>
+                </div>
                 <ScreeningEditor
                     v-model="aptitude.screening_rules"
                     :uses-legacy-screening-scores="usesLegacyScreeningScores"
                 />
             </section>
             <section
-                v-for="group in documentGroups"
-                :key="group.title"
-                class="form-section"
+                v-for="step in documentSteps"
+                :id="step.id"
+                :key="step.id"
+                :aria-labelledby="`${step.id}-titulo`"
+                class="form-section scroll-mt-6"
             >
-                <h3>{{ group.title }}</h3>
-                <p v-if="group.syllabus" class="muted">
-                    Elige un sílabo general o uno por cada curso de la plaza. El
-                    postulante los adjunta con su expediente para la evaluación
-                    interna.
+                <div class="panel-heading">
+                    <Icon :name="step.icon" />
+                    <h3 :id="`${step.id}-titulo`" class="mb-0!">
+                        {{ step.number }}. {{ step.title }}
+                    </h3>
+                </div>
+                <p v-if="step.syllabus" class="muted">
+                    Aquí se adjunta el currículo documentado. Los méritos que
+                    puede declarar el postulante se definen en Aspectos
+                    externos.
                 </p>
                 <p v-else class="muted">
-                    Añade los documentos y declaraciones que exige la plaza o
-                    carga una lista de referencia para ajustarla.
+                    Configura los documentos y declaraciones que revisará el
+                    jurado para determinar la aptitud.
                 </p>
                 <div
-                    v-for="{ item, index } in group.entries"
-                    :key="item.key"
-                    class="entry-card"
+                    v-for="group in step.groups"
+                    :key="group.title ?? step.id"
+                    :class="{ 'mt-4': group.title }"
                 >
-                    <label
-                        >Documento o declaración<input
-                            v-model="item.label"
-                            required
-                            maxlength="1000"
-                    /></label>
-                    <label class="check-label"
-                        ><input
-                            v-model="item.required"
-                            type="checkbox"
-                            :disabled="item.key === bonusKey"
-                        />
-                        Obligatorio</label
+                    <h4 v-if="group.title" class="mb-2 font-semibold">
+                        {{ group.title }}
+                    </h4>
+                    <div
+                        v-for="{ item, index } in group.entries"
+                        :key="item.key"
+                        class="entry-card"
                     >
-                    <button
-                        type="button"
-                        class="text-link"
-                        @click="aptitude.requirements.splice(index, 1)"
-                    >
-                        Quitar
-                    </button>
+                        <label
+                            >Documento o declaración<input
+                                v-model="item.label"
+                                required
+                                maxlength="1000"
+                        /></label>
+                        <label class="check-label"
+                            ><input
+                                v-model="item.required"
+                                type="checkbox"
+                                :disabled="item.key === bonusKey"
+                            />
+                            Obligatorio</label
+                        >
+                        <button
+                            type="button"
+                            class="text-link"
+                            @click="aptitude.requirements.splice(index, 1)"
+                        >
+                            Quitar
+                        </button>
+                    </div>
                 </div>
-                <div v-if="!group.syllabus" class="row wrap">
+                <div v-if="!step.syllabus" class="row wrap mt-3">
                     <button
                         v-if="aptitude.requirements.length < maxRequirements"
                         type="button"
@@ -1144,7 +1218,7 @@ function removeDocument() {
                         Añadir sustento opcional de bonificación
                     </button>
                 </div>
-                <div v-else class="row wrap">
+                <div v-else class="row wrap mt-3">
                     <button
                         v-if="
                             aptitude.requirements.length < maxRequirements &&

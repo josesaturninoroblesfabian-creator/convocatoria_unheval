@@ -67,67 +67,93 @@ function removeRequirement(index) {
             Comprobar requisitos mínimos durante la postulación
         </label>
         <p id="screening-purpose" class="muted">
-            Al activar esta opción, el sistema comprueba lo declarado en Datos y
-            perfil antes de continuar al Fólder A. El jurado confirma el
-            cumplimiento al revisar los documentos de aptitud.
+            El sistema comprueba los mínimos declarados antes de que el
+            postulante avance al Fólder A.
         </p>
         <template v-if="model.enabled">
-            <label class="check-label">
-                <input type="checkbox" v-model="model.academic_credentials" />
-                Registrar grados y títulos por separado
-            </label>
-            <label v-if="model.academic_credentials" class="check-label">
-                <input type="checkbox" v-model="model.allow_residency" />
-                Admitir la segunda especialidad obtenida por residentado médico
-                u odontológico, según las bases
-            </label>
-            <div class="form-grid">
-                <label
-                    >Grado mínimo<select v-model="model.minimum_degree">
-                        <option value="titulo">Título profesional</option>
-                        <option value="maestro">Maestro / Magíster</option>
-                        <option value="doctor">Doctor</option>
-                    </select></label
-                ><label
-                    >Experiencia mínima (meses)
-                    <small
-                        >{{
-                            (
-                                Number(model.minimum_experience_months || 0) /
-                                12
-                            ).toFixed(1)
-                        }}
-                        años</small
-                    ><input
-                        v-model.number="model.minimum_experience_months"
-                        type="number"
-                        min="0"
-                        max="600"
-                        required /></label
-                ><label
-                    >Experiencia que se computa<select
-                        v-model="model.experience_type"
+            <section class="form-section">
+                <h4 class="mb-3 font-semibold">Formación profesional</h4>
+                <div class="form-grid">
+                    <label>
+                        Grado mínimo
+                        <select v-model="model.minimum_degree">
+                            <option value="titulo">Título profesional</option>
+                            <option value="maestro">Maestro / Magíster</option>
+                            <option value="doctor">Doctor</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="check-label">
+                    <input
+                        type="checkbox"
+                        v-model="model.academic_credentials"
+                    />
+                    Registrar grados y títulos por separado
+                </label>
+                <label v-if="model.academic_credentials" class="check-label">
+                    <input type="checkbox" v-model="model.allow_residency" />
+                    Admitir la segunda especialidad obtenida por residentado
+                    médico u odontológico, según las bases
+                </label>
+            </section>
+            <section class="form-section">
+                <h4 class="mb-3 font-semibold">
+                    Experiencia profesional y docente
+                </h4>
+                <div class="form-grid">
+                    <label>
+                        Experiencia mínima (meses)
+                        <small
+                            >{{
+                                (
+                                    Number(
+                                        model.minimum_experience_months || 0,
+                                    ) / 12
+                                ).toFixed(1)
+                            }}
+                            años</small
+                        ><input
+                            v-model.number="model.minimum_experience_months"
+                            type="number"
+                            min="0"
+                            max="600"
+                            required /></label
+                    ><label
+                        >Experiencia que se computa<select
+                            v-model="model.experience_type"
+                        >
+                            <option value="toda">Profesional y docente</option>
+                            <option value="profesional">
+                                Solo profesional
+                            </option>
+                            <option value="docente">Solo docente</option>
+                        </select></label
                     >
-                        <option value="toda">Profesional y docente</option>
-                        <option value="profesional">Solo profesional</option>
-                        <option value="docente">Solo docente</option>
-                    </select></label
-                ><label
-                    >Capacitación mínima (horas)<input
-                        v-model.number="model.minimum_training_hours"
-                        type="number"
-                        min="0"
-                        max="10000"
-                        required
-                /></label>
-            </div>
-            <label class="check-label"
-                ><input
-                    type="checkbox"
-                    v-model="model.count_from_bachelor"
-                />Contar únicamente experiencia posterior a la obtención del
-                bachiller</label
-            >
+                </div>
+                <label class="check-label">
+                    <input
+                        type="checkbox"
+                        v-model="model.count_from_bachelor"
+                    />
+                    Contar la experiencia desde la obtención del bachiller
+                </label>
+            </section>
+            <section class="form-section">
+                <h4 class="mb-3 font-semibold">Capacitaciones</h4>
+                <div class="form-grid">
+                    <label>
+                        Capacitación mínima (horas)
+                        <small>Usa 0 si la plaza no exige un mínimo.</small>
+                        <input
+                            v-model.number="model.minimum_training_hours"
+                            type="number"
+                            min="0"
+                            max="10000"
+                            required
+                        />
+                    </label>
+                </div>
+            </section>
             <details
                 v-if="usesLegacyScreeningScores"
                 class="form-section"
@@ -187,7 +213,10 @@ function removeRequirement(index) {
                     superposición y horas de los cursos declarados.
                 </p>
             </details>
-            <div class="form-section">
+            <section class="form-section">
+                <h4 class="mb-3 font-semibold">
+                    Requisitos específicos de la plaza
+                </h4>
                 <div class="row wrap">
                     <button
                         v-if="!hasColegiatura"
@@ -207,7 +236,7 @@ function removeRequirement(index) {
                     :open="model.fields.length > 0"
                     @invalid.capture="$event.currentTarget.open = true"
                 >
-                    <summary>Requisitos adicionales de la plaza</summary>
+                    <summary>Configurar requisitos adicionales</summary>
                     <p class="muted">
                         El postulante los completa en Datos y perfil. Puedes
                         exigir una respuesta y pedir su constancia en el Fólder
@@ -280,7 +309,7 @@ function removeRequirement(index) {
                         </button>
                     </div>
                 </details>
-            </div>
+            </section>
         </template>
     </div>
 </template>

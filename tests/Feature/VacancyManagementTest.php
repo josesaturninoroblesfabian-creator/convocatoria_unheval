@@ -118,9 +118,17 @@ class VacancyManagementTest extends TestCase
         $vacancy->jurors()->attach(User::factory()->juror()->create());
         $this->post(route('management.calls.transition', $call), ['status' => 'PUBLICADA'])->assertSessionHasErrors('status');
 
-        $requirements = [['key' => 'titulo', 'label' => 'Título profesional', 'required' => true]];
+        $requirements = [
+            ['key' => 'solicitud', 'label' => 'Solicitud de inscripción', 'required' => true],
+            ['key' => 'titulo', 'label' => 'Título profesional', 'required' => true],
+            ['key' => 'silabo_interno', 'label' => 'Sílabo', 'required' => false],
+        ];
         $this->put(route('management.screening', $vacancy), ['screening_rules' => ['enabled' => false], 'requirements' => $requirements])
             ->assertSessionHas('success');
+        $this->get(route('management.vacancies.edit', $vacancy))->assertInertia(fn (Assert $page) => $page
+            ->component('VacancyForm')
+            ->where('curriculumRequirementKeys', ['titulo'])
+        );
         $this->put(route('management.vacancies.update', $vacancy), [...$data, 'description' => 'Carga actualizada.', 'requirements' => []])
             ->assertSessionHas('success');
         $this->assertSame($requirements, $vacancy->fresh()->requirements);

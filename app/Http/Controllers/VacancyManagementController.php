@@ -306,6 +306,9 @@ class VacancyManagementController extends Controller
             'vacancy' => $vacancy,
             'hasEvaluation' => $hasEvaluation,
             'usesLegacyScreeningScores' => ! $hasEvaluation && ! $call?->evaluation_template && (bool) $call?->rubric,
+            'curriculumRequirementKeys' => $vacancy
+                ? array_column(ApplicantScreening::groupVacancyRequirements($vacancy)['curriculo'] ?? [], 'key')
+                : [],
             'contractHours' => Vacancy::CONTRACT_HOURS,
             'maxRequirements' => StoreVacancyRequest::MAX_REQUIREMENTS,
             'academicCatalog' => config('academic_catalog'),
