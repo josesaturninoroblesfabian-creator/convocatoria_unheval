@@ -39,9 +39,9 @@ class ManagementController extends Controller
         $calls = RecruitmentCall::query();
         $vacancies = Vacancy::query();
         if ($user->role === 'jurado') {
-            $applications->whereHas('vacancy.jurors', fn ($q) => $q->where('users.id', $user->id));
-            $calls->whereHas('vacancies.jurors', fn ($q) => $q->where('users.id', $user->id));
-            $vacancies->whereHas('jurors', fn ($q) => $q->where('users.id', $user->id));
+            $applications->whereHas('vacancy.titularJurors', fn ($q) => $q->where('users.id', $user->id));
+            $calls->whereHas('vacancies.titularJurors', fn ($q) => $q->where('users.id', $user->id));
+            $vacancies->whereHas('titularJurors', fn ($q) => $q->where('users.id', $user->id));
         }
 
         return Inertia::render('Dashboard', [
@@ -54,11 +54,11 @@ class ManagementController extends Controller
             'applications' => $applications->with('vacancy', 'recruitmentCall', 'user:id,name')->latest('submitted_at')->orderByDesc('id')->limit(6)->get(),
             'events' => $user->isManager() ? AuditEvent::latest('id')->limit(6)->get() : [],
             'calls' => $calls->withCount([
-                'vacancies' => fn ($query) => $query->when($user->role === 'jurado', fn ($query) => $query->whereHas('jurors', fn ($query) => $query->where('users.id', $user->id))),
-                'applications' => fn ($query) => $query->whereNotNull('submitted_at')->when($user->role === 'jurado', fn ($query) => $query->whereHas('vacancy.jurors', fn ($query) => $query->where('users.id', $user->id))),
+                'vacancies' => fn ($query) => $query->when($user->role === 'jurado', fn ($query) => $query->whereHas('titularJurors', fn ($query) => $query->where('users.id', $user->id))),
+                'applications' => fn ($query) => $query->whereNotNull('submitted_at')->when($user->role === 'jurado', fn ($query) => $query->whereHas('vacancy.titularJurors', fn ($query) => $query->where('users.id', $user->id))),
             ])->latest('id')->limit(4)->get(),
             'pendingActas' => $user->role === 'jurado'
-                ? Acta::whereHas('vacancy.jurors', fn ($q) => $q->where('users.id', $user->id))
+                ? Acta::whereHas('vacancy.titularJurors', fn ($q) => $q->where('users.id', $user->id))
                     ->where('status', 'ABIERTA')
                     ->whereDoesntHave('signatures', fn ($q) => $q->where('user_id', $user->id))
                     ->with('vacancy:id,school,airhsp')
@@ -212,20 +212,22 @@ class ManagementController extends Controller
         ]);
         DB::transaction(function () use ($vacancy, $data) {
             $call = RecruitmentCall::lockForUpdate()->findOrFail($vacancy->recruitment_call_id);
+            $titularIds = array_map('intval', $data['jurors']);
+            $replacementId = isset($data['accesitario']) ? (int) $data['accesitario'] : null;
             abort_unless(in_array($call->status, ['BORRADOR', 'PUBLICADA'], true), 409);
             abort_if($call->applications()->whereNotNull('submitted_at')->exists(), 409, 'La comisión no se puede cambiar después de recibir expedientes.');
-            if (($call->evaluation_template || VacancyEvaluationWorkflow::configured($vacancy)) && $call->status === 'PUBLICADA' && count($data['jurors']) !== 3) {
+            if (($call->evaluation_template || VacancyEvaluationWorkflow::configured($vacancy)) && $call->status === 'PUBLICADA' && count($titularIds) !== 3) {
                 throw ValidationException::withMessages(['jurors' => 'Esta convocatoria requiere tres jurados titulares por plaza.']);
             }
-            if (isset($data['accesitario']) && in_array($data['accesitario'], $data['jurors'], true)) {
+            if ($replacementId !== null && in_array($replacementId, $titularIds, true)) {
                 throw ValidationException::withMessages(['accesitario' => 'El accesitario no puede ser también jurado titular de la misma plaza.']);
             }
-            $assignments = collect($data['jurors'])->mapWithKeys(fn (int $id): array => [$id => ['role' => 'titular']])->all();
-            if (! empty($data['accesitario'])) {
-                $assignments[$data['accesitario']] = ['role' => 'accesitario'];
+            $assignments = collect($titularIds)->mapWithKeys(fn (int $id): array => [$id => ['role' => 'titular']])->all();
+            if ($replacementId !== null) {
+                $assignments[$replacementId] = ['role' => 'accesitario'];
             }
             $vacancy->jurors()->sync($assignments);
-            AuditEvent::record('JURADO_ASIGNADO', $vacancy, ['jurors' => $data['jurors'], 'accesitario' => $data['accesitario'] ?? null]);
+            AuditEvent::record('JURADO_ASIGNADO', $vacancy, ['jurors' => $titularIds, 'accesitario' => $replacementId]);
         });
 
         return back()->with('success', 'Comisión asignada.');
@@ -293,7 +295,7 @@ class ManagementController extends Controller
                 throw ValidationException::withMessages(['status' => 'La transición de etapa no es válida.']);
             }
             if ($data['status'] === 'PUBLICADA') {
-                $vacancies = $call->vacancies()->withCount('jurors')->get();
+                $vacancies = $call->vacancies()->withCount('titularJurors')->get();
                 $hasRubrics = $vacancies->contains(fn (Vacancy $vacancy): bool => $vacancy->external_evaluation !== null || $vacancy->internal_evaluation !== null);
                 if ($hasRubrics && $vacancies->contains(fn (Vacancy $vacancy): bool => ! VacancyEvaluationWorkflow::configured($vacancy))) {
                     throw ValidationException::withMessages(['status' => 'La publicación queda pendiente hasta completar el flujo de evaluación por plaza.']);
@@ -301,14 +303,37 @@ class ManagementController extends Controller
                 if (! $call->is_demo && ! config('recruitment.allow_official')) {
                     throw ValidationException::withMessages(['status' => 'La publicación de procesos oficiales requiere habilitar RECRUITMENT_ALLOW_OFFICIAL y validar la normativa con la universidad.']);
                 }
-                if (! $call->vacancies()->exists() || $call->vacancies()->doesntHave('jurors')->exists()) {
+                if ($vacancies->isEmpty()) {
                     throw ValidationException::withMessages(['status' => 'Añade al menos una plaza y asigna jurados a todas las plazas.']);
                 }
-                if ($hasRubrics && $vacancies->contains(fn (Vacancy $vacancy): bool => $vacancy->jurors_count !== 3
-                    || (! collect($vacancy->requirements)->contains(fn (array $requirement): bool => $requirement['required'] && ! ApplicantScreening::isSyllabus($requirement['key']) && $requirement['key'] !== 'bonificacion_discapacidad')
-                        && ! ($vacancy->screening_rules['enabled'] ?? false))
-                    || ! VacancyEvaluationWorkflow::validCalendar($vacancy, $call->closes_at))) {
-                    throw ValidationException::withMessages(['status' => 'Cada plaza necesita tres jurados, al menos un requisito obligatorio de aptitud y ventanas sucesivas de aptitud, externos e internos después del cierre.']);
+                $publicationErrors = [];
+                foreach ($vacancies as $vacancy) {
+                    $path = 'vacancies.'.$vacancy->id.'.';
+                    $name = $vacancy->school.' (AIRHSP '.$vacancy->airhsp.')';
+                    $titularCount = $vacancy->titular_jurors_count;
+                    if ($hasRubrics || $call->evaluation_template) {
+                        if ($titularCount !== 3) {
+                            $publicationErrors[$path.'jury'] = $name.' tiene '.$titularCount.' titulares guardados. Se requieren exactamente 3.';
+                        }
+                    } elseif ($titularCount === 0) {
+                        $publicationErrors[$path.'jury'] = $name.' requiere al menos un jurado titular.';
+                    }
+                    if ($hasRubrics) {
+                        $hasAptitude = ($vacancy->screening_rules['enabled'] ?? false) || collect(ApplicantScreening::configuredRequirements($vacancy))
+                            ->contains(fn (array $requirement): bool => $requirement['required'] && ! ApplicantScreening::isSyllabus($requirement['key']) && $requirement['key'] !== 'bonificacion_discapacidad');
+                        if (! $hasAptitude) {
+                            $publicationErrors[$path.'aptitude'] = $name.' requiere un sustento obligatorio de aptitud o la comprobación de Datos y perfil.';
+                        }
+                        foreach (VacancyEvaluationWorkflow::calendarErrors($vacancy->schedule ?? [], $call->closes_at) as $key => $message) {
+                            $publicationErrors[$path.$key] = $name.': '.$message;
+                        }
+                    }
+                }
+                if ($call->closes_at->isPast()) {
+                    $publicationErrors['status'] = 'La fecha de cierre ya pasó. Edita el cronograma antes de publicar.';
+                }
+                if ($publicationErrors) {
+                    throw ValidationException::withMessages($publicationErrors);
                 }
                 $missingRequirements = $call->vacancies()->whereNotNull('professional_profile')
                     ->whereJsonLength('requirements', 0)
@@ -317,14 +342,8 @@ class ManagementController extends Controller
                 if ($missingRequirements) {
                     throw ValidationException::withMessages(['status' => 'Configura los requisitos de postulación de cada ficha nueva antes de publicar.']);
                 }
-                if ($call->evaluation_template && $call->vacancies()->has('jurors', '!=', 3)->exists()) {
-                    throw ValidationException::withMessages(['status' => 'Asigna tres jurados titulares a cada plaza para probar la plantilla de nombramiento.']);
-                }
                 if (! $hasRubrics && ! $call->rubric) {
                     throw ValidationException::withMessages(['status' => 'Configura la evaluación de la convocatoria antes de publicar.']);
-                }
-                if ($call->closes_at->isPast()) {
-                    throw ValidationException::withMessages(['status' => 'La fecha de cierre ya pasó. Edita el cronograma antes de publicar.']);
                 }
             }
             if ($data['status'] === 'EN_EVALUACION' && now()->startOfSecond()->lte($call->closes_at)) {
@@ -375,8 +394,8 @@ class ManagementController extends Controller
         $query = Application::whereNotNull('submitted_at')->with('user:id,name,email', 'vacancy', 'recruitmentCall');
         $calls = RecruitmentCall::where('status', '!=', 'BORRADOR');
         if ($user->role === 'jurado') {
-            $query->whereHas('vacancy.jurors', fn ($q) => $q->where('users.id', $user->id));
-            $calls->whereHas('vacancies.jurors', fn ($q) => $q->where('users.id', $user->id));
+            $query->whereHas('vacancy.titularJurors', fn ($q) => $q->where('users.id', $user->id));
+            $calls->whereHas('vacancies.titularJurors', fn ($q) => $q->where('users.id', $user->id));
         }
         if (! empty($filters['call'])) {
             $query->where('recruitment_call_id', $filters['call']);

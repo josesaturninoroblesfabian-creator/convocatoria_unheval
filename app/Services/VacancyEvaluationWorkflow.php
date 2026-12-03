@@ -13,6 +13,8 @@ class VacancyEvaluationWorkflow
 {
     public const PHASES = ['aptitude', 'external', 'internal'];
 
+    private const PHASE_LABELS = ['aptitude' => 'Revisión de aptitud', 'external' => 'Aspectos externos', 'internal' => 'Aspectos internos'];
+
     public static function configured(Vacancy $vacancy): bool
     {
         return $vacancy->external_evaluation !== null && $vacancy->internal_evaluation !== null;
@@ -85,23 +87,57 @@ class VacancyEvaluationWorkflow
     public static function externalPassed(Application $application): bool
     {
         $sheet = $application->external_evaluation;
+        if (! $sheet) {
+            return false;
+        }
+        $titularCount = $application->vacancy->titular_jurors_count ?? $application->vacancy->titularJurors()->count();
 
-        return $sheet && count($sheet['confirmations']) === ($application->vacancy->jurors_count ?? $application->vacancy->jurors()->count())
+        return $titularCount > 0 && count($sheet['confirmations']) >= $titularCount
             && $sheet['total'] >= $application->vacancy->external_evaluation['minimum'];
     }
 
-    public static function validCalendar(Vacancy $vacancy, CarbonInterface $closesAt): bool
+    public static function calendarErrors(array $schedule, CarbonInterface $closesAt, bool $requireAll = true): array
     {
-        $windows = self::windows($vacancy);
-        foreach (self::PHASES as $phase) {
-            $event = $windows[$phase] ?? [];
-            if (empty($event['ends_at']) || CarbonImmutable::parse($event['starts_at'])->lte($closesAt)) {
-                return false;
+        $windows = [];
+        foreach ($schedule as $index => $event) {
+            if (! empty($event['stage'])) {
+                $windows[$event['stage']] = [...$event, 'index' => $index];
             }
-            $closesAt = CarbonImmutable::parse($event['ends_at']);
         }
 
-        return true;
+        $errors = [];
+        $previousEnd = $closesAt;
+        $previousLabel = 'del cierre de inscripción';
+        foreach (self::PHASE_LABELS as $phase => $label) {
+            $event = $windows[$phase] ?? null;
+            if ($event === null) {
+                if ($requireAll) {
+                    $errors['schedule.'.$phase] = 'Falta programar la ventana de '.$label.'.';
+                }
+
+                continue;
+            }
+            $path = 'schedule.'.$event['index'];
+            if (empty($event['starts_at']) || empty($event['ends_at'])) {
+                $errors[$path] = 'Indica el inicio y el término de '.$label.'.';
+
+                continue;
+            }
+            $start = CarbonImmutable::parse($event['starts_at']);
+            $end = CarbonImmutable::parse($event['ends_at']);
+            if ($start->lte($previousEnd)) {
+                $errors[$path.'.starts_at'] = $label.' debe iniciar después '.$previousLabel.'.';
+            }
+            if ($end->lte($start)) {
+                $errors[$path.'.ends_at'] = 'El término de '.$label.' debe ser posterior a su inicio.';
+            }
+            if ($end->gt($previousEnd)) {
+                $previousEnd = $end;
+                $previousLabel = 'de que termine '.$label;
+            }
+        }
+
+        return $errors;
     }
 
     public static function internalEvidenceAvailable(Application $application): bool

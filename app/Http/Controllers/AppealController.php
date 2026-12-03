@@ -64,6 +64,6 @@ class AppealController extends Controller
             return false;
         }
 
-        return $user->role === 'jurado' && $appeal->application->vacancy->jurors()->where('users.id', $user->id)->exists();
+        return $user->role === 'jurado' && $appeal->application->vacancy->titularJurors()->where('users.id', $user->id)->exists();
     }
 }

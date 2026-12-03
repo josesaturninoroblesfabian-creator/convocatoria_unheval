@@ -212,7 +212,7 @@ class RecruitmentWorkflowTest extends TestCase
         $manager = User::factory()->manager()->create();
         $call = RecruitmentCall::factory()->draft()->create();
         $vacancy = Vacancy::factory()->for($call)->create();
-        $this->actingAs($manager)->post('/gestion/convocatorias/'.$call->id.'/etapa', ['status' => 'PUBLICADA'])->assertSessionHasErrors('status');
+        $this->actingAs($manager)->post('/gestion/convocatorias/'.$call->id.'/etapa', ['status' => 'PUBLICADA'])->assertSessionHasErrors('vacancies.'.$vacancy->id.'.jury');
         $vacancy->jurors()->attach(User::factory()->juror()->create());
         $call->update(['is_demo' => false]);
         $this->post('/gestion/convocatorias/'.$call->id.'/etapa', ['status' => 'PUBLICADA'])->assertSessionHasErrors('status');

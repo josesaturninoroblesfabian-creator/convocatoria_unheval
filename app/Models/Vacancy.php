@@ -51,6 +51,11 @@ class Vacancy extends Model
         return $this->belongsToMany(User::class, 'jury_assignments')->withPivot('role');
     }
 
+    public function titularJurors(): BelongsToMany
+    {
+        return $this->jurors()->wherePivot('role', 'titular');
+    }
+
     public function applications(): HasMany
     {
         return $this->hasMany(Application::class);

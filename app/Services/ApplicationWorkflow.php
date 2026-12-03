@@ -23,7 +23,7 @@ class ApplicationWorkflow
 
     public function canReview(User $user, Application $application): bool
     {
-        return $user->role === 'jurado' && $application->vacancy->jurors()->where('users.id', $user->id)->exists();
+        return $user->role === 'jurado' && $application->vacancy->titularJurors()->where('users.id', $user->id)->exists();
     }
 
     /** @param array{statement?: string|null}|null $declaration */

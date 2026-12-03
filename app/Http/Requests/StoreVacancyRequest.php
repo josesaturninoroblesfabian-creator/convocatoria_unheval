@@ -41,6 +41,7 @@ class StoreVacancyRequest extends FormRequest
         $faculty = $this->input('faculty');
         $faculties = array_keys($catalog);
         $schools = is_string($faculty) ? ($catalog[$faculty] ?? []) : [];
+        $profilePresence = $vacancy !== null && blank($vacancy->professional_profile) ? 'nullable' : 'required';
         if ($vacancy !== null && $faculty === $vacancy->faculty) {
             $faculties[] = $vacancy->faculty;
             $schools[] = $vacancy->school;
@@ -62,7 +63,7 @@ class StoreVacancyRequest extends FormRequest
             'dedication' => ['required', Rule::in($contract ? ['CONTRATO'] : ['TIEMPO COMPLETO', 'DEDICACIÓN EXCLUSIVA', 'TIEMPO PARCIAL'])],
             'weekly_hours' => ['required', 'integer', 'between:1,40'],
             'description' => ['nullable', 'string', 'max:4000'],
-            'professional_profile' => [...($first ? [] : ['sometimes']), 'required', 'string', 'max:6000'],
+            'professional_profile' => [...($first ? [] : ['sometimes']), $profilePresence, 'string', 'max:6000'],
             ...self::scheduleRules(),
             'courses' => $first ? ['required', 'array', 'list', 'min:1', 'max:30'] : ['present', 'array', 'list', 'max:30'],
             'courses.*' => ['array:code,name,ht,hp'],

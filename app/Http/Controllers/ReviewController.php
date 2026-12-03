@@ -39,6 +39,7 @@ class ReviewController extends Controller
             $application->setRelation('documents', $application->documents->reject(fn ($document): bool => ApplicantScreening::isSyllabus($document->requirement_key))->values());
         }
         $phase = $application->status === 'RECIBIDA' ? 'aptitude' : (($progress['stage'] ?? null) === 'INTERNA' ? 'internal' : 'external');
+        $jurorIds = $application->vacancy->titularJurors()->pluck('users.id');
 
         return Inertia::render('Review', [
             'application' => $application,
@@ -49,8 +50,8 @@ class ReviewController extends Controller
             'canReview' => $workflow->canReview($request->user(), $application),
             'phaseOpen' => VacancyEvaluationWorkflow::phaseOpen($application->vacancy, $phase),
             'ownEvaluation' => $own,
-            'evaluationCount' => $application->evaluations()->count(),
-            'juryCount' => $application->vacancy->jurors()->count(),
+            'evaluationCount' => $application->evaluations()->whereIn('user_id', $jurorIds)->count(),
+            'juryCount' => $jurorIds->count(),
             'evaluationTemplate' => VacancyEvaluationWorkflow::template($application),
             'evaluationProgress' => $progress,
             'meritCriteria' => $byVacancy ? VacancyEvaluationWorkflow::criteria($application->vacancy) : [],
@@ -152,7 +153,8 @@ class ReviewController extends Controller
                 $totalMilli += (int) round((float) $value * 1000);
             }
             $locked->evaluations()->create(['user_id' => $request->user()->id, 'scores' => $scores, 'total' => $totalMilli / 1000, 'notes' => $data['notes'], 'closed_at' => now()]);
-            if ($locked->evaluations()->count() === $locked->vacancy->jurors()->count()) {
+            $jurorIds = $locked->vacancy->titularJurors()->pluck('users.id');
+            if ($locked->evaluations()->whereIn('user_id', $jurorIds)->count() === $jurorIds->count()) {
                 $locked->update(['status' => 'EVALUADA']);
             }
             AuditEvent::record('CALIFICACION_CERRADA', $locked, ['juror_id' => $request->user()->id]);

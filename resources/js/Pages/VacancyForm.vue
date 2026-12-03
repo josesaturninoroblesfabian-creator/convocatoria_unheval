@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Link, useForm } from "@inertiajs/vue3";
 import AppLayout from "../Layouts/AppLayout.vue";
 import Errors from "../Components/Errors.vue";
+import EditorSaveActions from "../Components/EditorSaveActions.vue";
 import Icon from "../Components/Icon.vue";
 import ScreeningEditor from "../Components/ScreeningEditor.vue";
 import { date, label, url } from "../lib/ui";
@@ -19,6 +20,7 @@ const props = defineProps({
     curriculumRequirementKeys: { type: Array, default: () => [] },
     configuredRequirements: { type: Array, default: () => [] },
     folderAGuide: { type: Array, default: () => [] },
+    requirementsSaved: Boolean,
     maxRequirements: Number,
 });
 const firstVacancy = computed(() => !props.call);
@@ -54,8 +56,8 @@ const form = useForm({
     weekly_hours: props.vacancy?.weekly_hours ?? 40,
     description: props.vacancy?.description ?? "",
     professional_profile: props.vacancy?.professional_profile ?? "",
-    courses: props.vacancy?.courses.length
-        ? props.vacancy.courses.map((course) => ({ ...course }))
+    courses: props.vacancy
+        ? (props.vacancy.courses ?? []).map((course) => ({ ...course }))
         : [newCourse()],
     schedule: (props.vacancy?.schedule ?? []).map((event) => ({ ...event })),
 });
@@ -150,6 +152,8 @@ const showAttachmentForm = computed(
     () => props.vacancy?.public_documents.length === 0 || addingDocument.value,
 );
 const step = ref(1);
+const editingFicha = ref(!props.vacancy);
+const editingAptitude = ref(false);
 const totalSteps = 4;
 const stepTitles = [
     "Identificación",
@@ -254,8 +258,10 @@ onMounted(() => {
     }
 });
 function saveAptitude() {
+    if (!editingAptitude.value || aptitude.processing) return;
     aptitude.put(url(vacancyPath.value + "/aptitud"), {
         preserveScroll: true,
+        onSuccess: () => (editingAptitude.value = false),
         onError: (errors) => {
             const firstField = Object.keys(errors)[0];
             if (firstField?.startsWith("screening_rules")) {
@@ -413,12 +419,37 @@ function removeRow(section, index) {
 }
 
 function save() {
+    if (!editingFicha.value || form.processing) return;
+    const options = {
+        preserveScroll: Boolean(props.vacancy),
+        onError: (errors) => {
+            const field = Object.keys(errors)[0]?.split(".")[0];
+            step.value =
+                {
+                    courses: 2,
+                    professional_profile: 3,
+                    schedule: 4,
+                    opens_at: 4,
+                    closes_at: 4,
+                    disclosure_starts_at: 4,
+                    disclosure_ends_at: 4,
+                }[field] ?? 1;
+            nextTick(() =>
+                document
+                    .getElementById("vacancy-form-errors")
+                    ?.scrollIntoView({ block: "start" }),
+            );
+        },
+    };
     if (props.vacancy) {
-        form.put(url(vacancyPath.value), { preserveScroll: true });
+        form.put(url(vacancyPath.value), {
+            ...options,
+            onSuccess: () => (editingFicha.value = false),
+        });
     } else if (firstVacancy.value) {
-        form.post(url("/gestion/convocatorias/primera-plaza"));
+        form.post(url("/gestion/convocatorias/primera-plaza"), options);
     } else {
-        form.post(url(callPath.value + "/plazas"));
+        form.post(url(callPath.value + "/plazas"), options);
     }
 }
 
@@ -457,7 +488,7 @@ function removeDocument() {
             firstVacancy
                 ? 'Crear primera plaza'
                 : vacancy
-                  ? 'Editar ficha de plaza'
+                  ? 'Ficha de la plaza'
                   : 'Crear plaza docente'
         "
         :subtitle="
@@ -519,447 +550,470 @@ function removeDocument() {
             </button>
         </nav>
 
-        <form class="editor-form" @submit.prevent="save">
-            <Errors :errors="form.errors" />
+        <form
+            class="editor-form"
+            :novalidate="Boolean(vacancy)"
+            @submit.prevent="save"
+        >
+            <div id="vacancy-form-errors" class="scroll-mt-6">
+                <Errors :errors="form.errors" />
+            </div>
 
-            <section id="identificacion" v-show="step === 1" class="panel">
-                <div class="panel-heading">
-                    <Icon name="BriefcaseBusiness" />
-                    <h2>1. Identificación de la plaza</h2>
-                </div>
-                <div class="form-grid">
-                    <label v-if="firstVacancy">
-                        Modalidad docente
-                        <select v-model="form.modality" required>
-                            <option value="NOMBRAMIENTO">Nombramiento</option>
-                            <option value="CONTRATO">Contratación</option>
-                        </select>
-                    </label>
-                    <label
-                        >Facultad
-                        <select
-                            :value="form.faculty"
-                            required
-                            @change="selectFaculty"
-                            @invalid="step = 1"
-                        >
-                            <option value="" disabled>
-                                Selecciona una facultad
-                            </option>
-                            <option
-                                v-for="faculty in faculties"
-                                :key="faculty"
-                                :value="faculty"
-                            >
-                                {{ faculty }}
-                            </option>
-                        </select>
-                    </label>
-                    <label
-                        >Escuela profesional
-                        <select
-                            v-model="form.school"
-                            required
-                            :disabled="!form.faculty"
-                            @invalid="step = 1"
-                        >
-                            <option value="" disabled>
-                                {{
-                                    form.faculty
-                                        ? "Selecciona una escuela profesional"
-                                        : "Selecciona primero la facultad"
-                                }}
-                            </option>
-                            <option
-                                v-for="school in schools"
-                                :key="school"
-                                :value="school"
-                            >
-                                {{ school }}
-                            </option>
-                        </select>
-                    </label>
-                    <label
-                        >Código de registro AIRHSP
-                        <input
-                            v-model="form.airhsp"
-                            required
-                            maxlength="30"
-                            placeholder="000078"
-                        />
-                    </label>
-                    <label
-                        >Número CAP
-                        <input
-                            v-model="form.cap"
-                            required
-                            maxlength="30"
-                            placeholder="318"
-                        />
-                    </label>
-                    <label v-if="contract"
-                        >Tipo y clasificación del contrato
-                        <select v-model="form.category" required>
-                            <option value="" disabled>
-                                Selecciona la clasificación
-                            </option>
-                            <option
-                                v-for="(weekly, code) in contractHours"
-                                :key="code"
-                                :value="code"
-                            >
-                                {{ code }} · {{ weekly }} h ({{
-                                    weekly / 2
-                                }}
-                                lectivas + {{ weekly / 2 }} no lectivas)
-                            </option>
-                        </select>
-                    </label>
-                    <template v-else>
-                        <label
-                            >Categoría docente
-                            <select v-model="form.category" required>
-                                <option
-                                    v-for="category in [
-                                        'AUXILIAR',
-                                        'ASOCIADO',
-                                        'PRINCIPAL',
-                                    ]"
-                                    :key="category"
-                                    :value="category"
-                                >
-                                    {{ label(category) }}
-                                </option>
-                            </select>
-                        </label>
-                        <label
-                            >Dedicación
-                            <select v-model="form.dedication" required>
-                                <option
-                                    v-for="dedication in [
-                                        'TIEMPO COMPLETO',
-                                        'TIEMPO PARCIAL',
-                                        'DEDICACIÓN EXCLUSIVA',
-                                    ]"
-                                    :key="dedication"
-                                    :value="dedication"
-                                >
-                                    {{ label(dedication) }}
-                                </option>
-                            </select>
-                        </label>
-                        <label
-                            >Horas semanales
-                            <input
-                                v-model.number="form.weekly_hours"
-                                type="number"
-                                min="1"
-                                max="40"
-                                required
-                            />
-                        </label>
-                    </template>
-                </div>
-                <p v-if="contract && hours" class="notice">
-                    {{ hours }} horas semanales · {{ hours / 2 }} lectivas y
-                    {{ hours / 2 }} no lectivas.
-                </p>
-                <label
-                    >Descripción breve <small>Opcional</small>
-                    <textarea
-                        v-model="form.description"
-                        maxlength="4000"
-                        rows="3"
-                        placeholder="Información complementaria sobre la plaza"
-                    />
-                </label>
-            </section>
-
-            <section id="carga-academica" v-show="step === 2" class="panel">
-                <div class="panel-heading">
-                    <Icon name="BookOpen" />
-                    <h2>2. Carga académica</h2>
-                </div>
-                <p class="muted">
-                    Registra los cursos, módulos o proyectos del cuadro
-                    aprobado. HT son horas teóricas y HP son horas prácticas.
-                </p>
-                <div
-                    v-for="(course, index) in form.courses"
-                    :key="rowKeys.courses[index]"
-                    class="entry-card"
-                >
-                    <div class="row between wrap">
-                        <strong
-                            >Curso, módulo o proyecto {{ index + 1 }}</strong
-                        >
-                        <button
-                            v-if="form.courses.length > 1"
-                            type="button"
-                            class="text-link"
-                            @click="removeRow('courses', index)"
-                        >
-                            Quitar
-                        </button>
+            <fieldset
+                :disabled="!editingFicha || form.processing"
+                :class="{ 'saved-fields': !editingFicha }"
+                class="m-0 min-w-0 border-0 p-0"
+                aria-label="Datos guardados de la ficha de la plaza"
+            >
+                <section id="identificacion" v-show="step === 1" class="panel">
+                    <div class="panel-heading">
+                        <Icon name="BriefcaseBusiness" />
+                        <h2>1. Identificación de la plaza</h2>
                     </div>
                     <div class="form-grid">
+                        <label v-if="firstVacancy">
+                            Modalidad docente
+                            <select v-model="form.modality" required>
+                                <option value="NOMBRAMIENTO">
+                                    Nombramiento
+                                </option>
+                                <option value="CONTRATO">Contratación</option>
+                            </select>
+                        </label>
                         <label
-                            >Código
+                            >Facultad
+                            <select
+                                :value="form.faculty"
+                                required
+                                @change="selectFaculty"
+                                @invalid="step = 1"
+                            >
+                                <option value="" disabled>
+                                    Selecciona una facultad
+                                </option>
+                                <option
+                                    v-for="faculty in faculties"
+                                    :key="faculty"
+                                    :value="faculty"
+                                >
+                                    {{ faculty }}
+                                </option>
+                            </select>
+                        </label>
+                        <label
+                            >Escuela profesional
+                            <select
+                                v-model="form.school"
+                                required
+                                :disabled="!form.faculty"
+                                @invalid="step = 1"
+                            >
+                                <option value="" disabled>
+                                    {{
+                                        form.faculty
+                                            ? "Selecciona una escuela profesional"
+                                            : "Selecciona primero la facultad"
+                                    }}
+                                </option>
+                                <option
+                                    v-for="school in schools"
+                                    :key="school"
+                                    :value="school"
+                                >
+                                    {{ school }}
+                                </option>
+                            </select>
+                        </label>
+                        <label
+                            >Código de registro AIRHSP
                             <input
-                                v-model="course.code"
+                                v-model="form.airhsp"
+                                required
                                 maxlength="30"
-                                required
-                        /></label>
+                                placeholder="000078"
+                            />
+                        </label>
                         <label
-                            >Denominación
+                            >Número CAP
                             <input
-                                v-model="course.name"
-                                maxlength="180"
+                                v-model="form.cap"
                                 required
-                        /></label>
-                        <label
-                            >Horas teóricas
-                            <input
-                                v-model.number="course.ht"
-                                type="number"
-                                min="0"
-                                max="40"
-                                required
-                        /></label>
-                        <label
-                            >Horas prácticas
-                            <input
-                                v-model.number="course.hp"
-                                type="number"
-                                min="0"
-                                max="40"
-                                required
-                        /></label>
+                                maxlength="30"
+                                placeholder="318"
+                            />
+                        </label>
+                        <label v-if="contract"
+                            >Tipo y clasificación del contrato
+                            <select v-model="form.category" required>
+                                <option value="" disabled>
+                                    Selecciona la clasificación
+                                </option>
+                                <option
+                                    v-for="(weekly, code) in contractHours"
+                                    :key="code"
+                                    :value="code"
+                                >
+                                    {{ code }} · {{ weekly }} h ({{
+                                        weekly / 2
+                                    }}
+                                    lectivas + {{ weekly / 2 }} no lectivas)
+                                </option>
+                            </select>
+                        </label>
+                        <template v-else>
+                            <label
+                                >Categoría docente
+                                <select v-model="form.category" required>
+                                    <option
+                                        v-for="category in [
+                                            'AUXILIAR',
+                                            'ASOCIADO',
+                                            'PRINCIPAL',
+                                        ]"
+                                        :key="category"
+                                        :value="category"
+                                    >
+                                        {{ label(category) }}
+                                    </option>
+                                </select>
+                            </label>
+                            <label
+                                >Dedicación
+                                <select v-model="form.dedication" required>
+                                    <option
+                                        v-for="dedication in [
+                                            'TIEMPO COMPLETO',
+                                            'TIEMPO PARCIAL',
+                                            'DEDICACIÓN EXCLUSIVA',
+                                        ]"
+                                        :key="dedication"
+                                        :value="dedication"
+                                    >
+                                        {{ label(dedication) }}
+                                    </option>
+                                </select>
+                            </label>
+                            <label
+                                >Horas semanales
+                                <input
+                                    v-model.number="form.weekly_hours"
+                                    type="number"
+                                    min="1"
+                                    max="40"
+                                    required
+                                />
+                            </label>
+                        </template>
                     </div>
-                    <small
-                        >Total del curso ·
-                        {{ Number(course.ht) + Number(course.hp) }} h</small
-                    >
-                </div>
-                <button
-                    v-if="form.courses.length < 30"
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    @click="addRow('courses', newCourse())"
-                >
-                    <Icon name="Plus" :size="16" /> Añadir curso
-                </button>
-            </section>
+                    <p v-if="contract && hours" class="notice">
+                        {{ hours }} horas semanales · {{ hours / 2 }} lectivas y
+                        {{ hours / 2 }} no lectivas.
+                    </p>
+                    <label
+                        >Descripción breve <small>Opcional</small>
+                        <textarea
+                            v-model="form.description"
+                            maxlength="4000"
+                            rows="3"
+                            placeholder="Información complementaria sobre la plaza"
+                        />
+                    </label>
+                </section>
 
-            <section id="perfil-profesional" v-show="step === 3" class="panel">
-                <div class="panel-heading">
-                    <Icon name="GraduationCap" />
-                    <h2>3. Perfil profesional</h2>
-                </div>
-                <p class="muted">
-                    Escribe el perfil que figura en el cuadro aprobado, por
-                    ejemplo la especialidad, el grado, la experiencia y la
-                    habilitación cuando corresponda.
-                </p>
-                <label
-                    >Perfil publicado
-                    <textarea
-                        v-model="form.professional_profile"
-                        required
-                        maxlength="6000"
-                        rows="7"
-                        placeholder="Escribe cada condición en una línea."
-                    />
-                </label>
-            </section>
-
-            <section id="cronograma" v-show="step === 4" class="panel">
-                <div class="panel-heading">
-                    <Icon name="CalendarDays" />
-                    <h2>4. Cronograma de la plaza</h2>
-                </div>
-                <template v-if="firstVacancy">
-                    <h3>Difusión de la convocatoria</h3>
-                    <p class="muted">
-                        Después de publicar la convocatoria, sus plazas aparecen
-                        en el listado vigente a partir del inicio de difusión.
-                        Las fechas se comparten con todas las plazas. Hora de
-                        Perú.
-                    </p>
-                    <div class="form-grid">
-                        <label
-                            >Inicio de la difusión
-                            <input
-                                v-model="form.disclosure_starts_at"
-                                type="datetime-local"
-                                required
-                            />
-                        </label>
-                        <label
-                            >Fin de la difusión
-                            <input
-                                v-model="form.disclosure_ends_at"
-                                type="datetime-local"
-                                required
-                            />
-                        </label>
+                <section id="carga-academica" v-show="step === 2" class="panel">
+                    <div class="panel-heading">
+                        <Icon name="BookOpen" />
+                        <h2>2. Carga académica</h2>
                     </div>
-                    <h3 class="form-section">Inscripción digital</h3>
                     <p class="muted">
-                        La inscripción debe quedar dentro del período de
-                        difusión. El cierre bloquea el envío de expedientes.
-                    </p>
-                    <div class="form-grid">
-                        <label
-                            >Apertura de la inscripción
-                            <input
-                                v-model="form.opens_at"
-                                type="datetime-local"
-                                required
-                            />
-                        </label>
-                        <label
-                            >Cierre de la inscripción
-                            <input
-                                v-model="form.closes_at"
-                                type="datetime-local"
-                                required
-                            />
-                        </label>
-                    </div>
-                </template>
-                <div v-else class="notice">
-                    <p v-if="call.disclosure_starts_at">
-                        <strong>Difusión de la convocatoria</strong><br />
-                        Del {{ date(call.disclosure_starts_at, true) }} al
-                        {{ date(call.disclosure_ends_at, true) }}. Hora de Perú.
-                    </p>
-                    <strong>Inscripción digital de la convocatoria</strong
-                    ><br />
-                    Del {{ date(call.opens_at, true) }} al
-                    {{ date(call.closes_at, true) }}. Hora de Perú.
-                </div>
-                <div
-                    v-for="(group, groupIndex) in scheduleGroups"
-                    :key="group.name"
-                    class="form-section"
-                >
-                    <h3>{{ group.name }}</h3>
-                    <p class="muted" v-if="groupIndex === 0">
-                        Programa aptitud, aspectos externos e internos en ese
-                        orden, después del cierre de inscripción. El inicio y el
-                        término controlan cuándo puede registrar la evaluación
-                        el jurado.
-                    </p>
-                    <p class="muted" v-else>
-                        Anuncia fechas de citación, publicaciones y trámites
-                        posteriores. Los resultados se hacen visibles cuando el
-                        gestor los publica.
+                        Registra los cursos, módulos o proyectos del cuadro
+                        aprobado. HT son horas teóricas y HP son horas
+                        prácticas.
                     </p>
                     <div
-                        v-for="{ event, index } in group.entries"
-                        :key="rowKeys.schedule[index]"
+                        v-for="(course, index) in form.courses"
+                        :key="rowKeys.courses[index]"
                         class="entry-card"
                     >
                         <div class="row between wrap">
-                            <strong>{{
-                                event.stage
-                                    ? reviewStages[event.stage]
-                                    : "Aviso informativo"
-                            }}</strong>
+                            <strong
+                                >Curso, módulo o proyecto
+                                {{ index + 1 }}</strong
+                            >
                             <button
+                                v-if="form.courses.length > 1"
                                 type="button"
                                 class="text-link"
-                                @click="removeRow('schedule', index)"
+                                @click="removeRow('courses', index)"
                             >
                                 Quitar
                             </button>
                         </div>
-                        <label
-                            >Actividad
-                            <input
-                                v-model="event.label"
-                                maxlength="150"
-                                required
-                                placeholder="Ej. Clase modelo"
-                        /></label>
-                        <label v-if="!event.stage">
-                            Tipo de aviso
-                            <select v-model="event.purpose">
-                                <option :value="null">Actividad general</option>
-                                <option value="citacion">
-                                    Citación de aspectos internos
-                                </option>
-                                <option value="reclamo">
-                                    Canal de reclamos
-                                </option>
-                            </select>
-                        </label>
                         <div class="form-grid">
                             <label
-                                >Fecha y hora de inicio
+                                >Código
                                 <input
-                                    v-model="event.starts_at"
-                                    type="datetime-local"
+                                    v-model="course.code"
+                                    maxlength="30"
                                     required
                             /></label>
                             <label
-                                >Fecha y hora de término
-                                <small v-if="!event.stage">Opcional</small
-                                ><input
-                                    v-model="event.ends_at"
-                                    :required="Boolean(event.stage)"
-                                    type="datetime-local"
-                                    :min="event.starts_at || undefined"
+                                >Denominación
+                                <input
+                                    v-model="course.name"
+                                    maxlength="180"
+                                    required
+                            /></label>
+                            <label
+                                >Horas teóricas
+                                <input
+                                    v-model.number="course.ht"
+                                    type="number"
+                                    min="0"
+                                    max="40"
+                                    required
+                            /></label>
+                            <label
+                                >Horas prácticas
+                                <input
+                                    v-model.number="course.hp"
+                                    type="number"
+                                    min="0"
+                                    max="40"
+                                    required
                             /></label>
                         </div>
-                        <label
-                            >Indicaciones públicas
-                            <small v-if="!event.purpose">Opcional</small
-                            ><input
-                                v-model="event.detail"
-                                :required="Boolean(event.purpose)"
-                                maxlength="300"
-                                placeholder="Lugar, enlace o instrucciones"
-                        /></label>
+                        <small
+                            >Total del curso ·
+                            {{ Number(course.ht) + Number(course.hp) }} h</small
+                        >
                     </div>
-                    <div v-if="form.schedule.length < 20" class="row wrap">
-                        <template v-if="groupIndex === 0">
-                            <button
-                                v-for="[stage, title] in pendingStages"
-                                :key="stage"
-                                type="button"
-                                class="btn btn-outline btn-sm"
-                                @click="addScheduleEvent(title, stage)"
-                            >
-                                <Icon name="Plus" :size="16" /> {{ title }}
-                            </button>
-                        </template>
-                        <template v-else>
-                            <select
-                                v-model="selectedNotice"
-                                aria-label="Modelo de aviso"
-                            >
-                                <option value="">Otro aviso</option>
-                                <option
-                                    v-for="notice in noticeTypes"
-                                    :key="notice.label"
-                                >
-                                    {{ notice.label }}
-                                </option>
-                            </select>
-                            <button
-                                type="button"
-                                class="btn btn-outline btn-sm"
-                                @click="addNotice"
-                            >
-                                <Icon name="Plus" :size="16" /> Añadir aviso
-                            </button>
-                        </template>
-                    </div>
-                </div>
-            </section>
+                    <button
+                        v-if="form.courses.length < 30"
+                        type="button"
+                        class="btn btn-outline btn-sm"
+                        @click="addRow('courses', newCourse())"
+                    >
+                        <Icon name="Plus" :size="16" /> Añadir curso
+                    </button>
+                </section>
 
+                <section
+                    id="perfil-profesional"
+                    v-show="step === 3"
+                    class="panel"
+                >
+                    <div class="panel-heading">
+                        <Icon name="GraduationCap" />
+                        <h2>3. Perfil profesional</h2>
+                    </div>
+                    <p class="muted">
+                        Escribe el perfil que figura en el cuadro aprobado, por
+                        ejemplo la especialidad, el grado, la experiencia y la
+                        habilitación cuando corresponda.
+                    </p>
+                    <label
+                        >Perfil publicado
+                        <textarea
+                            v-model="form.professional_profile"
+                            required
+                            maxlength="6000"
+                            rows="7"
+                            placeholder="Escribe cada condición en una línea."
+                        />
+                    </label>
+                </section>
+
+                <section id="cronograma" v-show="step === 4" class="panel">
+                    <div class="panel-heading">
+                        <Icon name="CalendarDays" />
+                        <h2>4. Cronograma de la plaza</h2>
+                    </div>
+                    <template v-if="firstVacancy">
+                        <h3>Difusión de la convocatoria</h3>
+                        <p class="muted">
+                            Después de publicar la convocatoria, sus plazas
+                            aparecen en el listado vigente a partir del inicio
+                            de difusión. Las fechas se comparten con todas las
+                            plazas. Hora de Perú.
+                        </p>
+                        <div class="form-grid">
+                            <label
+                                >Inicio de la difusión
+                                <input
+                                    v-model="form.disclosure_starts_at"
+                                    type="datetime-local"
+                                    required
+                                />
+                            </label>
+                            <label
+                                >Fin de la difusión
+                                <input
+                                    v-model="form.disclosure_ends_at"
+                                    type="datetime-local"
+                                    required
+                                />
+                            </label>
+                        </div>
+                        <h3 class="form-section">Inscripción digital</h3>
+                        <p class="muted">
+                            La inscripción debe quedar dentro del período de
+                            difusión. El cierre bloquea el envío de expedientes.
+                        </p>
+                        <div class="form-grid">
+                            <label
+                                >Apertura de la inscripción
+                                <input
+                                    v-model="form.opens_at"
+                                    type="datetime-local"
+                                    required
+                                />
+                            </label>
+                            <label
+                                >Cierre de la inscripción
+                                <input
+                                    v-model="form.closes_at"
+                                    type="datetime-local"
+                                    required
+                                />
+                            </label>
+                        </div>
+                    </template>
+                    <div v-else class="notice">
+                        <p v-if="call.disclosure_starts_at">
+                            <strong>Difusión de la convocatoria</strong><br />
+                            Del {{ date(call.disclosure_starts_at, true) }} al
+                            {{ date(call.disclosure_ends_at, true) }}. Hora de
+                            Perú.
+                        </p>
+                        <strong>Inscripción digital de la convocatoria</strong
+                        ><br />
+                        Del {{ date(call.opens_at, true) }} al
+                        {{ date(call.closes_at, true) }}. Hora de Perú.
+                    </div>
+                    <div
+                        v-for="(group, groupIndex) in scheduleGroups"
+                        :key="group.name"
+                        class="form-section"
+                    >
+                        <h3>{{ group.name }}</h3>
+                        <p class="muted" v-if="groupIndex === 0">
+                            Programa aptitud, aspectos externos e internos en
+                            ese orden, después del cierre de inscripción. El
+                            inicio y el término controlan cuándo puede registrar
+                            la evaluación el jurado.
+                        </p>
+                        <p class="muted" v-else>
+                            Anuncia fechas de citación, publicaciones y trámites
+                            posteriores. Los resultados se hacen visibles cuando
+                            el gestor los publica.
+                        </p>
+                        <div
+                            v-for="{ event, index } in group.entries"
+                            :key="rowKeys.schedule[index]"
+                            class="entry-card"
+                        >
+                            <div class="row between wrap">
+                                <strong>{{
+                                    event.stage
+                                        ? reviewStages[event.stage]
+                                        : "Aviso informativo"
+                                }}</strong>
+                                <button
+                                    type="button"
+                                    class="text-link"
+                                    @click="removeRow('schedule', index)"
+                                >
+                                    Quitar
+                                </button>
+                            </div>
+                            <label
+                                >Actividad
+                                <input
+                                    v-model="event.label"
+                                    maxlength="150"
+                                    required
+                                    placeholder="Ej. Clase modelo"
+                            /></label>
+                            <label v-if="!event.stage">
+                                Tipo de aviso
+                                <select v-model="event.purpose">
+                                    <option :value="null">
+                                        Actividad general
+                                    </option>
+                                    <option value="citacion">
+                                        Citación de aspectos internos
+                                    </option>
+                                    <option value="reclamo">
+                                        Canal de reclamos
+                                    </option>
+                                </select>
+                            </label>
+                            <div class="form-grid">
+                                <label
+                                    >Fecha y hora de inicio
+                                    <input
+                                        v-model="event.starts_at"
+                                        type="datetime-local"
+                                        required
+                                /></label>
+                                <label
+                                    >Fecha y hora de término
+                                    <small v-if="!event.stage">Opcional</small
+                                    ><input
+                                        v-model="event.ends_at"
+                                        :required="Boolean(event.stage)"
+                                        type="datetime-local"
+                                        :min="event.starts_at || undefined"
+                                /></label>
+                            </div>
+                            <label
+                                >Indicaciones públicas
+                                <small v-if="!event.purpose">Opcional</small
+                                ><input
+                                    v-model="event.detail"
+                                    :required="Boolean(event.purpose)"
+                                    maxlength="300"
+                                    placeholder="Lugar, enlace o instrucciones"
+                            /></label>
+                        </div>
+                        <div v-if="form.schedule.length < 20" class="row wrap">
+                            <template v-if="groupIndex === 0">
+                                <button
+                                    v-for="[stage, title] in pendingStages"
+                                    :key="stage"
+                                    type="button"
+                                    class="btn btn-outline btn-sm"
+                                    @click="addScheduleEvent(title, stage)"
+                                >
+                                    <Icon name="Plus" :size="16" /> {{ title }}
+                                </button>
+                            </template>
+                            <template v-else>
+                                <select
+                                    v-model="selectedNotice"
+                                    aria-label="Modelo de aviso"
+                                >
+                                    <option value="">Otro aviso</option>
+                                    <option
+                                        v-for="notice in noticeTypes"
+                                        :key="notice.label"
+                                    >
+                                        {{ notice.label }}
+                                    </option>
+                                </select>
+                                <button
+                                    type="button"
+                                    class="btn btn-outline btn-sm"
+                                    @click="addNotice"
+                                >
+                                    <Icon name="Plus" :size="16" /> Añadir aviso
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </section>
+            </fieldset>
             <div class="form-wizard-nav">
                 <button
                     type="button"
@@ -970,6 +1024,16 @@ function removeDocument() {
                     <Icon name="ArrowLeft" :size="16" /> Anterior
                 </button>
                 <div class="row wrap">
+                    <EditorSaveActions
+                        v-if="vacancy"
+                        :editing="editingFicha"
+                        :saved="true"
+                        :dirty="form.isDirty"
+                        :processing="form.processing"
+                        edit-label="Editar ficha"
+                        save-label="Guardar cambios de la ficha"
+                        @edit="editingFicha = true"
+                    />
                     <button
                         v-if="step < totalSteps"
                         type="button"
@@ -978,7 +1042,7 @@ function removeDocument() {
                     >
                         Siguiente <Icon name="ArrowRight" :size="16" />
                     </button>
-                    <template v-else>
+                    <template v-else-if="!vacancy">
                         <label v-if="firstVacancy" class="check-label">
                             <input
                                 v-model="form.is_demo"
@@ -999,11 +1063,9 @@ function removeDocument() {
                         >
                             <Icon name="Save" :size="17" />
                             {{
-                                vacancy
-                                    ? "Guardar cambios de la ficha"
-                                    : firstVacancy
-                                      ? "Guardar plaza y crear convocatoria"
-                                      : "Guardar ficha de plaza"
+                                firstVacancy
+                                    ? "Guardar plaza y crear convocatoria"
+                                    : "Guardar ficha de plaza"
                             }}
                         </button>
                     </template>
@@ -1151,233 +1213,264 @@ function removeDocument() {
                 </button>
             </nav>
             <Errors :errors="aptitude.errors" />
-            <section
-                v-show="aptitudeStep === 1"
-                :id="aptitudeSteps[0].id"
-                class="form-section scroll-mt-6"
-                aria-labelledby="titulo-configuracion-perfil"
+            <fieldset
+                :disabled="!editingAptitude || aptitude.processing"
+                :class="{
+                    'saved-fields': requirementsSaved && !editingAptitude,
+                }"
+                class="m-0 min-w-0 border-0 p-0"
+                aria-label="Configuración de requisitos y documentos"
             >
-                <div class="panel-heading">
-                    <Icon name="Users" />
-                    <h3 id="titulo-configuracion-perfil" class="mb-0!">
-                        1. Datos y perfil
-                    </h3>
-                </div>
-                <ScreeningEditor
-                    v-model="aptitude.screening_rules"
-                    :uses-legacy-screening-scores="usesLegacyScreeningScores"
-                />
-            </section>
-            <section
-                v-for="step in documentSteps"
-                v-show="aptitudeStep === step.number"
-                :id="step.id"
-                :key="step.id"
-                :aria-labelledby="`${step.id}-titulo`"
-                class="form-section scroll-mt-6"
-            >
-                <div class="panel-heading">
-                    <Icon :name="step.icon" />
-                    <h3 :id="`${step.id}-titulo`" class="mb-0!">
-                        {{ step.number }}. {{ step.title }}
-                    </h3>
-                </div>
-                <div v-if="step.syllabus" class="grid gap-3 sm:grid-cols-2">
-                    <section
-                        v-for="stage in [
-                            { key: 'external', name: 'Aspectos externos' },
-                            { key: 'internal', name: 'Aspectos internos' },
-                        ]"
-                        :key="stage.key"
-                        class="entry-card"
-                    >
-                        <h4 class="font-semibold">{{ stage.name }}</h4>
-                        <p class="muted">
-                            {{
-                                stage.key === "external"
-                                    ? "Credenciales del perfil y otros méritos, cada uno con su PDF. El sistema suma lo acreditado por la comisión."
-                                    : "Configura los PDF de sílabo que se entregan con el expediente. Los jurados califican el sílabo, la clase modelo y la entrevista."
-                            }}
-                        </p>
-                        <template v-if="folderBRubrics[stage.key]">
-                            <p>
-                                Mínimo
-                                {{
-                                    evaluationPoints.format(
-                                        folderBRubrics[stage.key].minimum,
-                                    )
-                                }}
-                                de
-                                {{
-                                    evaluationPoints.format(
-                                        folderBRubrics[stage.key].maximum,
-                                    )
-                                }}
-                                puntos
-                            </p>
-                            <p
-                                v-if="!folderBRubrics[stage.key].saved"
-                                class="muted"
-                            >
-                                Plantilla de la categoría pendiente de guardar.
-                            </p>
-                            <details class="mt-2">
-                                <summary>
-                                    Ver
-                                    {{
-                                        folderBRubrics[stage.key].rubrics.length
-                                    }}
-                                    rubros
-                                </summary>
-                                <ol class="mt-2 list-decimal space-y-1 pl-5">
-                                    <li
-                                        v-for="(name, index) in folderBRubrics[
-                                            stage.key
-                                        ].rubrics"
-                                        :key="index"
-                                    >
-                                        {{ name }}
-                                    </li>
-                                </ol>
-                            </details>
-                            <Link
-                                v-if="canOpenRubrics"
-                                :href="url(folderBRubrics[stage.key].editUrl)"
-                                class="btn btn-outline btn-sm mt-3"
-                            >
-                                {{
-                                    folderBRubrics[stage.key].saved
-                                        ? "Editar"
-                                        : "Configurar"
-                                }}
-                                {{ stage.name.toLowerCase() }}
-                                <Icon name="ArrowRight" :size="15" />
-                            </Link>
-                        </template>
-                        <p v-else class="muted">
-                            Selecciona una categoría con una rúbrica disponible.
-                        </p>
-                    </section>
-                </div>
-                <p v-if="step.syllabus && !canOpenRubrics" class="notice">
-                    {{
-                        hasEvaluation && form.category !== vacancy.category
-                            ? "Al guardar la nueva categoría se reiniciarán las rúbricas con los mínimos que le corresponden."
-                            : "Guarda los cambios pendientes antes de abrir las rúbricas."
-                    }}
-                </p>
-                <p v-if="!step.syllabus" class="muted">
-                    Define qué PDF debe adjuntar el postulante. Marca la
-                    constancia de habilitación como obligatoria si la plaza la
-                    exige. El jurado revisa cada documento por separado.
-                </p>
-                <div v-if="!step.syllabus" class="row wrap mt-3">
-                    <button
-                        v-if="folderAGuide.length"
-                        type="button"
-                        class="btn btn-outline"
-                        @click="loadFolderABase"
-                    >
-                        Cargar guía de nombramiento
-                    </button>
-                    <details
-                        v-if="aptitude.requirements.length < maxRequirements"
-                        class="w-fit"
-                    >
-                        <summary class="btn btn-outline">
-                            Añadir otro documento
-                        </summary>
-                        <ul class="grid gap-2 mt-2">
-                            <li>
-                                <button
-                                    type="button"
-                                    class="text-link"
-                                    @click="addRequirement(null, $event)"
-                                >
-                                    Documento personalizado
-                                </button>
-                            </li>
-                            <li
-                                v-for="preset in folderAPresets"
-                                :key="preset.key"
-                            >
-                                <button
-                                    type="button"
-                                    class="text-link text-left"
-                                    @click="addRequirement(preset, $event)"
-                                >
-                                    {{ preset.label }}
-                                </button>
-                            </li>
-                        </ul>
-                    </details>
-                </div>
-                <div
-                    v-for="group in step.groups"
-                    :key="group.title ?? step.id"
-                    :class="{ 'mt-4': group.title }"
+                <section
+                    v-show="aptitudeStep === 1"
+                    :id="aptitudeSteps[0].id"
+                    class="form-section scroll-mt-6"
+                    aria-labelledby="titulo-configuracion-perfil"
                 >
-                    <h4 v-if="group.title" class="mb-2 font-semibold">
-                        {{ group.title }}
-                    </h4>
-                    <div
-                        v-for="{ item, index, guide } in group.entries"
-                        :key="item.key"
-                        class="entry-card"
-                    >
-                        <label>
-                            <template v-if="guide">
-                                Documento {{ guide.number }} de la guía
+                    <div class="panel-heading">
+                        <Icon name="Users" />
+                        <h3 id="titulo-configuracion-perfil" class="mb-0!">
+                            1. Datos y perfil
+                        </h3>
+                    </div>
+                    <ScreeningEditor
+                        v-model="aptitude.screening_rules"
+                        :uses-legacy-screening-scores="
+                            usesLegacyScreeningScores
+                        "
+                    />
+                </section>
+                <section
+                    v-for="step in documentSteps"
+                    v-show="aptitudeStep === step.number"
+                    :id="step.id"
+                    :key="step.id"
+                    :aria-labelledby="`${step.id}-titulo`"
+                    class="form-section scroll-mt-6"
+                >
+                    <div class="panel-heading">
+                        <Icon :name="step.icon" />
+                        <h3 :id="`${step.id}-titulo`" class="mb-0!">
+                            {{ step.number }}. {{ step.title }}
+                        </h3>
+                    </div>
+                    <div v-if="step.syllabus" class="grid gap-3 sm:grid-cols-2">
+                        <section
+                            v-for="stage in [
+                                { key: 'external', name: 'Aspectos externos' },
+                                { key: 'internal', name: 'Aspectos internos' },
+                            ]"
+                            :key="stage.key"
+                            class="entry-card"
+                        >
+                            <h4 class="font-semibold">{{ stage.name }}</h4>
+                            <p class="muted">
+                                {{
+                                    stage.key === "external"
+                                        ? "Credenciales del perfil y otros méritos, cada uno con su PDF. El sistema suma lo acreditado por la comisión."
+                                        : "Configura los PDF de sílabo que se entregan con el expediente. Los jurados califican el sílabo, la clase modelo y la entrevista."
+                                }}
+                            </p>
+                            <template v-if="folderBRubrics[stage.key]">
+                                <p>
+                                    Mínimo
+                                    {{
+                                        evaluationPoints.format(
+                                            folderBRubrics[stage.key].minimum,
+                                        )
+                                    }}
+                                    de
+                                    {{
+                                        evaluationPoints.format(
+                                            folderBRubrics[stage.key].maximum,
+                                        )
+                                    }}
+                                    puntos
+                                </p>
+                                <p
+                                    v-if="!folderBRubrics[stage.key].saved"
+                                    class="muted"
+                                >
+                                    Plantilla de la categoría pendiente de
+                                    guardar.
+                                </p>
+                                <details class="mt-2">
+                                    <summary>
+                                        Ver
+                                        {{
+                                            folderBRubrics[stage.key].rubrics
+                                                .length
+                                        }}
+                                        rubros
+                                    </summary>
+                                    <ol
+                                        class="mt-2 list-decimal space-y-1 pl-5"
+                                    >
+                                        <li
+                                            v-for="(
+                                                name, index
+                                            ) in folderBRubrics[stage.key]
+                                                .rubrics"
+                                            :key="index"
+                                        >
+                                            {{ name }}
+                                        </li>
+                                    </ol>
+                                </details>
+                                <Link
+                                    v-if="canOpenRubrics"
+                                    :href="
+                                        url(folderBRubrics[stage.key].editUrl)
+                                    "
+                                    class="btn btn-outline btn-sm mt-3"
+                                >
+                                    {{
+                                        folderBRubrics[stage.key].saved
+                                            ? "Editar"
+                                            : "Configurar"
+                                    }}
+                                    {{ stage.name.toLowerCase() }}
+                                    <Icon name="ArrowRight" :size="15" />
+                                </Link>
                             </template>
-                            <template v-else>Documento o declaración</template>
-                            <input
-                                v-model="item.label"
-                                :required="aptitudeStep === step.number"
-                                maxlength="1000"
-                            />
-                        </label>
-                        <p v-if="guide" class="muted mt-2">
-                            {{ guide.detail }}
-                        </p>
-                        <label class="check-label"
-                            ><input
-                                v-model="item.required"
-                                type="checkbox"
-                                :disabled="item.key === bonusKey"
-                            />
-                            Obligatorio</label
-                        >
+                            <p v-else class="muted">
+                                Selecciona una categoría con una rúbrica
+                                disponible.
+                            </p>
+                        </section>
+                    </div>
+                    <p v-if="step.syllabus && !canOpenRubrics" class="notice">
+                        {{
+                            hasEvaluation && form.category !== vacancy.category
+                                ? "Al guardar la nueva categoría se reiniciarán las rúbricas con los mínimos que le corresponden."
+                                : "Guarda los cambios pendientes antes de abrir las rúbricas."
+                        }}
+                    </p>
+                    <p v-if="!step.syllabus" class="muted">
+                        Define qué PDF debe adjuntar el postulante. Marca la
+                        constancia de habilitación como obligatoria si la plaza
+                        la exige. El jurado revisa cada documento por separado.
+                    </p>
+                    <div
+                        v-if="!step.syllabus && editingAptitude"
+                        class="row wrap mt-3"
+                    >
                         <button
+                            v-if="folderAGuide.length"
                             type="button"
-                            class="text-link"
-                            @click="aptitude.requirements.splice(index, 1)"
+                            class="btn btn-outline"
+                            @click="loadFolderABase"
                         >
-                            Quitar
+                            Cargar guía de nombramiento
+                        </button>
+                        <details
+                            v-if="
+                                aptitude.requirements.length < maxRequirements
+                            "
+                            class="w-fit"
+                        >
+                            <summary class="btn btn-outline">
+                                Añadir otro documento
+                            </summary>
+                            <ul class="grid gap-2 mt-2">
+                                <li>
+                                    <button
+                                        type="button"
+                                        class="text-link"
+                                        @click="addRequirement(null, $event)"
+                                    >
+                                        Documento personalizado
+                                    </button>
+                                </li>
+                                <li
+                                    v-for="preset in folderAPresets"
+                                    :key="preset.key"
+                                >
+                                    <button
+                                        type="button"
+                                        class="text-link text-left"
+                                        @click="addRequirement(preset, $event)"
+                                    >
+                                        {{ preset.label }}
+                                    </button>
+                                </li>
+                            </ul>
+                        </details>
+                    </div>
+                    <div
+                        v-for="group in step.groups"
+                        :key="group.title ?? step.id"
+                        :class="{ 'mt-4': group.title }"
+                    >
+                        <h4 v-if="group.title" class="mb-2 font-semibold">
+                            {{ group.title }}
+                        </h4>
+                        <div
+                            v-for="{ item, index, guide } in group.entries"
+                            :key="item.key"
+                            class="entry-card"
+                        >
+                            <label>
+                                <template v-if="guide">
+                                    Documento {{ guide.number }} de la guía
+                                </template>
+                                <template v-else
+                                    >Documento o declaración</template
+                                >
+                                <input
+                                    v-model="item.label"
+                                    :required="aptitudeStep === step.number"
+                                    maxlength="1000"
+                                />
+                            </label>
+                            <p v-if="guide" class="muted mt-2">
+                                {{ guide.detail }}
+                            </p>
+                            <label class="check-label"
+                                ><input
+                                    v-model="item.required"
+                                    type="checkbox"
+                                    :disabled="item.key === bonusKey"
+                                />
+                                Obligatorio</label
+                            >
+                            <button
+                                type="button"
+                                class="text-link"
+                                @click="aptitude.requirements.splice(index, 1)"
+                            >
+                                Quitar
+                            </button>
+                        </div>
+                    </div>
+                    <div
+                        v-if="step.syllabus && editingAptitude"
+                        class="row wrap mt-3"
+                    >
+                        <button
+                            v-if="
+                                aptitude.requirements.length <
+                                    maxRequirements && !hasSyllabus
+                            "
+                            type="button"
+                            class="btn btn-outline"
+                            @click="addSyllabus"
+                        >
+                            Añadir sílabo general
+                        </button>
+                        <button
+                            v-if="canLoadSyllabusCourses"
+                            type="button"
+                            class="btn btn-outline"
+                            @click="
+                                aptitude.requirements.push(...syllabusCourses)
+                            "
+                        >
+                            Añadir sílabos por curso
                         </button>
                     </div>
-                </div>
-                <div v-if="step.syllabus" class="row wrap mt-3">
-                    <button
-                        v-if="
-                            aptitude.requirements.length < maxRequirements &&
-                            !hasSyllabus
-                        "
-                        type="button"
-                        class="btn btn-outline"
-                        @click="addSyllabus"
-                    >
-                        Añadir sílabo general
-                    </button>
-                    <button
-                        v-if="canLoadSyllabusCourses"
-                        type="button"
-                        class="btn btn-outline"
-                        @click="aptitude.requirements.push(...syllabusCourses)"
-                    >
-                        Añadir sílabos por curso
-                    </button>
-                </div>
-            </section>
+                </section>
+            </fieldset>
             <div class="form-wizard-nav">
                 <button
                     type="button"
@@ -1388,18 +1481,15 @@ function removeDocument() {
                     <Icon name="ArrowLeft" :size="16" /> Anterior
                 </button>
                 <div class="row wrap">
-                    <button
-                        type="submit"
-                        :class="
-                            aptitudeStep === aptitudeSteps.length
-                                ? 'btn btn-primary'
-                                : 'btn btn-outline'
-                        "
-                        :disabled="aptitude.processing"
-                    >
-                        <Icon name="Save" :size="17" /> Guardar requisitos y
-                        documentos
-                    </button>
+                    <EditorSaveActions
+                        :editing="editingAptitude"
+                        :saved="requirementsSaved"
+                        :dirty="aptitude.isDirty"
+                        :processing="aptitude.processing"
+                        edit-label="Editar requisitos"
+                        save-label="Guardar requisitos y documentos"
+                        @edit="editingAptitude = true"
+                    />
                     <button
                         v-if="aptitudeStep < aptitudeSteps.length"
                         type="button"
@@ -1449,6 +1539,13 @@ function removeDocument() {
 </template>
 
 <style scoped>
+.saved-fields :deep(input:disabled),
+.saved-fields :deep(select:disabled),
+.saved-fields :deep(textarea:disabled) {
+    background-color: #edf3f8 !important;
+    color: #36536a !important;
+}
+
 .attachment-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;

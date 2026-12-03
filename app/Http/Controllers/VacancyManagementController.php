@@ -75,9 +75,10 @@ class VacancyManagementController extends Controller
     public function update(StoreVacancyRequest $request, Vacancy $vacancy): RedirectResponse
     {
         DB::transaction(function () use ($request, $vacancy): void {
-            $this->lockDraft($vacancy->recruitment_call_id);
+            $call = $this->lockDraft($vacancy->recruitment_call_id);
             $locked = Vacancy::lockForUpdate()->findOrFail($vacancy->id);
             $data = $request->safe()->except(['requirements', 'screening_rules']);
+            $this->validateDraftCalendar($data['schedule'] ?? [], $call);
             if ($locked->category !== $data['category'] && ($locked->external_evaluation !== null || $locked->internal_evaluation !== null)) {
                 $data['external_evaluation'] = null;
                 $data['internal_evaluation'] = null;
@@ -152,8 +153,9 @@ class VacancyManagementController extends Controller
             $previous = $vacancy->schedule;
             $previousWindows = VacancyEvaluationWorkflow::windows($vacancy);
             $vacancy->fill(['schedule' => $data['schedule']]);
-            if (! VacancyEvaluationWorkflow::validCalendar($vacancy, $call->closes_at)) {
-                throw ValidationException::withMessages(['schedule' => 'Indica las tres ventanas sucesivas de evaluación después del cierre de inscripción.']);
+            $calendarErrors = VacancyEvaluationWorkflow::calendarErrors($data['schedule'], $call->closes_at);
+            if ($calendarErrors) {
+                throw ValidationException::withMessages($calendarErrors);
             }
             foreach (array_keys($vacancy->stage_publications ?? []) as $phase) {
                 if (VacancyEvaluationWorkflow::windows($vacancy)[$phase] != $previousWindows[$phase]) {
@@ -291,10 +293,19 @@ class VacancyManagementController extends Controller
 
     private function createVacancy(RecruitmentCall $call, array $data): Vacancy
     {
+        $this->validateDraftCalendar($data['schedule'] ?? [], $call);
         $vacancy = $call->vacancies()->create(['requirements' => [], ...$data]);
         AuditEvent::record('PLAZA_CREADA', $vacancy);
 
         return $vacancy;
+    }
+
+    private function validateDraftCalendar(array $schedule, RecruitmentCall $call): void
+    {
+        $errors = VacancyEvaluationWorkflow::calendarErrors($schedule, $call->closes_at, requireAll: false);
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     private function form(?RecruitmentCall $call = null, ?Vacancy $vacancy = null): Response
@@ -324,6 +335,8 @@ class VacancyManagementController extends Controller
             'call' => $call?->only('id', 'code', 'title', 'modality', 'opens_at', 'closes_at', 'disclosure_starts_at', 'disclosure_ends_at'),
             'vacancy' => $vacancy,
             'configuredRequirements' => $vacancy ? ApplicantScreening::configuredRequirements($vacancy) : [],
+            'requirementsSaved' => $vacancy !== null && (! empty($vacancy->requirements) || $vacancy->screening_rules !== null
+                || AuditEvent::where('action', 'REQUISITOS_APTITUD_CONFIGURADOS')->where('subject_type', $vacancy->getMorphClass())->where('subject_id', $vacancy->id)->exists()),
             'folderAGuide' => $call?->modality === 'NOMBRAMIENTO' ? config('recruitment.appointment_folder_a') : [],
             'hasEvaluation' => $hasEvaluation,
             'folderBRubrics' => (object) $folderBRubrics,

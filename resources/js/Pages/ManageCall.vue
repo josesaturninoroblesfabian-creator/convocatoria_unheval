@@ -44,6 +44,10 @@ const transition = useForm({ status: next[props.call.status]?.status });
 const confirmation = ref(false);
 const commission = useForm({ jurors: [], accesitario: "" });
 const selectedVacancy = ref(null);
+const titularJurors = (vacancy) =>
+    vacancy.jurors.filter((juror) => juror.pivot?.role === "titular");
+const alternateJuror = (vacancy) =>
+    vacancy.jurors.find((juror) => juror.pivot?.role === "accesitario");
 const scheduleVacancy = ref(null);
 const stagePublication = useForm({ phase: "" });
 function publishStage(vacancy, phase) {
@@ -88,14 +92,17 @@ function move() {
 function editJury(v) {
     selectedVacancy.value = v;
     commission.clearErrors();
-    commission.jurors = v.jurors
-        .filter((j) => j.pivot?.role !== "accesitario")
-        .map((j) => j.id);
-    commission.accesitario =
-        v.jurors.find((j) => j.pivot?.role === "accesitario")?.id ?? "";
+    commission.jurors = titularJurors(v).map((juror) => juror.id);
+    commission.accesitario = alternateJuror(v)?.id ?? "";
+}
+function clearAlternateIfTitular() {
+    if (commission.jurors.includes(commission.accesitario)) {
+        commission.accesitario = "";
+    }
 }
 function saveJury() {
     commission.put(url(`/gestion/plazas/${selectedVacancy.value.id}/jurados`), {
+        preserveScroll: true,
         onSuccess: () => (selectedVacancy.value = null),
     });
 }
@@ -321,17 +328,37 @@ function resolveRecusal(recusal) {
                     </template>
                 </div>
                 <div class="jury-box">
-                    <Icon name="Users" :size="18" /><span class="grow">{{
-                        v.jurors.length
-                            ? v.jurors.map((j) => j.name).join(" · ")
-                            : "Sin jurados asignados"
-                    }}</span
-                    ><button
+                    <Icon name="Users" :size="18" />
+                    <div class="grow min-w-0">
+                        <template v-if="titularJurors(v).length">
+                            <span class="badge badge-apto"
+                                >Comisión guardada</span
+                            >
+                            <p>
+                                {{ titularJurors(v).length }} titulares ·
+                                {{
+                                    titularJurors(v)
+                                        .map((juror) => juror.name)
+                                        .join(" · ")
+                                }}
+                            </p>
+                        </template>
+                        <span v-else>Sin titulares asignados</span>
+                        <small v-if="alternateJuror(v)" class="muted block">
+                            Accesitario · {{ alternateJuror(v).name }}
+                        </small>
+                    </div>
+                    <button
                         v-if="['BORRADOR', 'PUBLICADA'].includes(call.status)"
+                        type="button"
                         @click="editJury(v)"
                         class="text-link"
                     >
-                        Asignar comisión
+                        {{
+                            titularJurors(v).length
+                                ? "Editar comisión"
+                                : "Asignar comisión"
+                        }}
                     </button>
                 </div>
                 <div v-if="actas?.[v.id]?.length" class="jury-box">
@@ -637,6 +664,9 @@ function resolveRecusal(recusal) {
             <form class="modal" @submit.prevent="saveJury">
                 <h2>Asignar comisión</h2>
                 <p>{{ selectedVacancy.school }}</p>
+                <p class="muted" aria-live="polite">
+                    Titulares seleccionados · {{ commission.jurors.length }}
+                </p>
                 <div v-if="!jurors.length" class="notice">
                     Crea primero los usuarios con rol jurado.
                 </div>
@@ -648,6 +678,7 @@ function resolveRecusal(recusal) {
                         type="checkbox"
                         :value="j.id"
                         v-model="commission.jurors"
+                        @change="clearAlternateIfTitular"
                     /><span
                         >{{ j.name }}<small>{{ j.email }}</small></span
                     ></label

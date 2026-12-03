@@ -19,9 +19,9 @@ class NombramientoEvaluation
 
         $sheet = $application->external_evaluation;
         $outcome = $application->evaluation_outcome;
-        $required = $application->vacancy->jurors()->count();
+        $required = $application->vacancy->titularJurors()->count();
         $confirmed = count($sheet['confirmations'] ?? []);
-        $externalClosed = $sheet !== null && $confirmed === $required;
+        $externalClosed = $sheet !== null && $required > 0 && $confirmed >= $required;
         $stage = match (true) {
             ($outcome['stage'] ?? null) === 'NO_SUPERA_EXTERNA' => 'NO_SUPERA_EXTERNA',
             $outcome !== null => 'COMPLETA',
@@ -95,7 +95,7 @@ class NombramientoEvaluation
             'merits' => $action === 'proponer' ? ($sheet['merits'] ?? null) : null,
         ]);
 
-        if (count($sheet['confirmations']) !== $application->vacancy->jurors()->count()) {
+        if (count($sheet['confirmations']) !== $application->vacancy->titularJurors()->count()) {
             return 'Conformidad registrada. La hoja se cierra cuando confirmen los tres jurados.';
         }
         if ($sheet['total'] < $minimums['external']) {
@@ -129,8 +129,9 @@ class NombramientoEvaluation
         ]);
         AuditEvent::record('HOJA_INTERNA_CERRADA', $application, ['evaluation_id' => $evaluation->id]);
 
-        $evaluations = $application->evaluations()->get();
-        $jurorCount = $application->vacancy->jurors()->count();
+        $jurorIds = $application->vacancy->titularJurors()->pluck('users.id');
+        $evaluations = $application->evaluations()->whereIn('user_id', $jurorIds)->get();
+        $jurorCount = $jurorIds->count();
         if ($evaluations->count() === $jurorCount) {
             $totalSum = $evaluations->sum(fn (Evaluation $row): int => (int) round((float) $row->total * 1000));
             $internalSum = $totalSum - $externalMilli * $jurorCount;

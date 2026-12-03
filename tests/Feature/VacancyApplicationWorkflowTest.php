@@ -25,6 +25,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         $manager = User::factory()->manager()->create();
         $applicant = User::factory()->create();
         $jurors = User::factory()->juror()->count(3)->create();
+        $alternate = User::factory()->juror()->create();
         $call = RecruitmentCall::factory()->draft()->create([
             'modality' => 'CONTRATO',
             'rubric' => [],
@@ -52,9 +53,21 @@ class VacancyApplicationWorkflowTest extends TestCase
             'external_evaluation' => ExternalEvaluationRubric::template('CONTRATO', 'DC A2'),
             'internal_evaluation' => InternalEvaluationRubric::template('CONTRATO', 'DC A2'),
         ]);
-        $vacancy->jurors()->attach($jurors->modelKeys());
         $transition = route('management.calls.transition', $call);
-        $this->actingAs($manager)->post($transition, ['status' => 'PUBLICADA'])->assertSessionHas('success');
+        $assignment = '/gestion/plazas/'.$vacancy->id.'/jurados';
+        $this->actingAs($manager)->put($assignment, ['jurors' => $jurors->take(2)->modelKeys(), 'accesitario' => $alternate->id])
+            ->assertSessionHas('success');
+        $this->post($transition, ['status' => 'PUBLICADA'])->assertSessionHasErrors('vacancies.'.$vacancy->id.'.jury');
+        $this->put($assignment, ['jurors' => $jurors->modelKeys(), 'accesitario' => (string) $jurors->first()->id])
+            ->assertSessionHasErrors('accesitario');
+        $this->put($assignment, ['jurors' => $jurors->modelKeys(), 'accesitario' => $alternate->id])->assertSessionHas('success');
+        $this->assertSame(3, $vacancy->titularJurors()->count());
+        $vacancy->update(['schedule' => array_slice($schedule, 0, 2)]);
+        $this->post($transition, ['status' => 'PUBLICADA'])
+            ->assertSessionHasErrors('vacancies.'.$vacancy->id.'.schedule.internal')
+            ->assertSessionDoesntHaveErrors('vacancies.'.$vacancy->id.'.jury');
+        $vacancy->update(['schedule' => $schedule]);
+        $this->post($transition, ['status' => 'PUBLICADA'])->assertSessionHas('success');
 
         $this->actingAs($applicant)->post(route('applications.store', $vacancy))->assertRedirect();
         $application = Application::sole();
@@ -95,6 +108,7 @@ class VacancyApplicationWorkflowTest extends TestCase
             ->assertSeeInOrder(['Fólder A', 'dj_nepotismo.pdf', 'Fólder B', 'silabo_interno_curso_1.pdf']);
         $this->actingAs(User::factory()->create())->get(route('applications.curriculum', $application))->assertNotFound();
         $this->get(route('applications.registration-request', $application))->assertNotFound();
+        $this->actingAs($alternate)->get(route('review.show', $application))->assertNotFound();
         $this->actingAs($applicant);
         $this->put(route('applications.merits', $application), ['merits' => []])->assertConflict();
 
@@ -109,7 +123,7 @@ class VacancyApplicationWorkflowTest extends TestCase
         $this->put($calendarRoute, ['schedule' => [...$schedule, [...$notice, 'detail' => 'Consultar el aula con la comisión.']], 'reason' => 'Programación de clase modelo'])
             ->assertSessionHas('success');
         $this->actingAs($jurors[0])->get(route('review.show', $application))
-            ->assertInertia(fn (Assert $page) => $page->has('application.documents', 4));
+            ->assertInertia(fn (Assert $page) => $page->has('application.documents', 4)->where('juryCount', 3));
         $syllabus = $application->documents()->where('requirement_key', 'silabo_interno_curso_1')->sole();
         $this->get(route('documents.show', $syllabus))->assertNotFound();
         $aptitude = [

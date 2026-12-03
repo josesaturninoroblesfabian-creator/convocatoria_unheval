@@ -77,6 +77,37 @@ class VacancyManagementTest extends TestCase
         $this->assertSame('Odontología', $vacancy->fresh()->school);
     }
 
+    public function test_draft_calendar_rejects_overlaps_and_saved_configuration_is_returned_on_reopen(): void
+    {
+        $call = RecruitmentCall::factory()->draft()->create(['closes_at' => '2026-12-03 14:30:00']);
+        $vacancy = Vacancy::factory()->for($call)->create(['schedule' => [], 'requirements' => [], 'professional_profile' => null]);
+        $this->actingAs(User::factory()->manager()->create());
+        $edit = route('management.vacancies.edit', $vacancy);
+        $update = route('management.vacancies.update', $vacancy);
+        $this->get($edit)->assertInertia(fn (Assert $page) => $page->where('requirementsSaved', false));
+        $profile = $this->profile();
+        $profile['professional_profile'] = '';
+        $profile['schedule'] = [
+            ['label' => 'Aptitud', 'stage' => 'aptitude', 'starts_at' => '2026-12-03T14:15', 'ends_at' => '2026-12-03T14:45'],
+            ['label' => 'Externos', 'stage' => 'external', 'starts_at' => '2026-12-03T14:45', 'ends_at' => '2026-12-03T15:00'],
+        ];
+
+        $this->put($update, $profile)->assertSessionHasErrors([
+            'schedule.0.starts_at' => 'Revisión de aptitud debe iniciar después del cierre de inscripción.',
+            'schedule.1.starts_at' => 'Aspectos externos debe iniciar después de que termine Revisión de aptitud.',
+        ]);
+        $this->assertSame([], $vacancy->fresh()->schedule);
+
+        $profile['schedule'][0]['starts_at'] = '2026-12-03T14:31';
+        $profile['schedule'][1]['starts_at'] = '2026-12-03T14:46';
+        $this->put($update, $profile)->assertSessionHas('success');
+        $this->put(route('management.vacancies.aptitude', $vacancy), ['screening_rules' => ['enabled' => false], 'requirements' => []])
+            ->assertSessionHas('success');
+        $this->get($edit)->assertInertia(fn (Assert $page) => $page
+            ->where('requirementsSaved', true)
+            ->where('vacancy.schedule', $profile['schedule']));
+    }
+
     public function test_new_call_continues_to_first_vacancy_then_to_its_own_evaluation_settings(): void
     {
         $manager = User::factory()->manager()->create();

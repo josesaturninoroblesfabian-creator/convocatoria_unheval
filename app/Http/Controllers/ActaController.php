@@ -12,7 +12,7 @@ class ActaController extends Controller
 {
     public function sign(Request $request, Acta $acta, ActaService $service): RedirectResponse
     {
-        abort_unless($acta->vacancy->jurors()->where('users.id', $request->user()->id)->exists(), 404);
+        abort_unless($acta->vacancy->titularJurors()->where('users.id', $request->user()->id)->exists(), 404);
         $service->sign($acta, $request->user());
         AuditEvent::record('ACTA_FIRMADA', $acta, ['stage' => $acta->stage, 'juror_id' => $request->user()->id]);
 

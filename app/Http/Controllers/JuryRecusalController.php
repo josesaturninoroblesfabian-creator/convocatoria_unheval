@@ -14,7 +14,7 @@ class JuryRecusalController extends Controller
 {
     public function store(Request $request, Vacancy $vacancy): RedirectResponse
     {
-        abort_unless($vacancy->jurors()->where('users.id', $request->user()->id)->exists(), 404);
+        abort_unless($vacancy->titularJurors()->where('users.id', $request->user()->id)->exists(), 404);
         $data = $request->validate(['reason' => ['required', 'string', 'min:10', 'max:2000']]);
         $recusal = $vacancy->recusals()->firstOrCreate(
             ['juror_id' => $request->user()->id],

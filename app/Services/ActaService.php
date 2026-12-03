@@ -20,12 +20,12 @@ class ActaService
 
     public function sign(Acta $acta, User $user): void
     {
-        if (! $acta->vacancy->jurors()->where('users.id', $user->id)->exists()) {
+        $jurorIds = $acta->vacancy->titularJurors()->pluck('users.id');
+        if (! $jurorIds->contains($user->id)) {
             return;
         }
         $acta->signatures()->firstOrCreate(['user_id' => $user->id], ['signed_at' => now()]);
-        $required = $acta->vacancy->jurors()->count();
-        if ($required > 0 && $acta->signatures()->count() >= $required) {
+        if ($acta->signatures()->whereIn('user_id', $jurorIds)->count() === $jurorIds->count()) {
             $acta->update(['status' => 'FIRMADA', 'signed_at' => now()]);
         }
     }
@@ -35,8 +35,8 @@ class ActaService
      */
     public function status(Acta $acta): array
     {
-        $jurors = $acta->vacancy->jurors()->get(['users.id', 'users.name']);
-        $signed = $acta->signatures()->pluck('user_id')->all();
+        $jurors = $acta->vacancy->titularJurors()->get(['users.id', 'users.name']);
+        $signed = $acta->signatures()->whereIn('user_id', $jurors->modelKeys())->pluck('user_id')->all();
 
         return [
             'required' => $jurors->count(),
