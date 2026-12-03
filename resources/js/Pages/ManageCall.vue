@@ -185,7 +185,11 @@ function resolveRecusal(recusal) {
                 <p>{{ call.description }}</p>
                 <div class="card-tags">
                     <span>{{ label(call.modality) }}</span
-                    ><span>{{ call.vacancies.length }} plazas</span
+                    ><span
+                        >{{ call.vacancies.length }}
+                        {{
+                            call.vacancies.length === 1 ? "plaza" : "plazas"
+                        }}</span
                     ><span>{{
                         call.resolution || "Sin resolución registrada"
                     }}</span>
@@ -251,9 +255,18 @@ function resolveRecusal(recusal) {
                                 '/plazas/nueva',
                         )
                     "
-                    class="btn btn-primary btn-sm"
+                    :class="
+                        call.vacancies.length
+                            ? 'btn btn-outline btn-sm'
+                            : 'btn btn-primary btn-sm'
+                    "
                 >
-                    <Icon name="Plus" :size="17" /> Crear plaza
+                    <Icon name="Plus" :size="17" />
+                    {{
+                        call.vacancies.length
+                            ? "Añadir otra plaza"
+                            : "Crear primera plaza"
+                    }}
                 </Link>
             </div>
             <div
