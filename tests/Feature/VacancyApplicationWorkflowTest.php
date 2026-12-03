@@ -87,7 +87,10 @@ class VacancyApplicationWorkflowTest extends TestCase
             ['id' => (string) Str::uuid(), 'criterion' => 'formacion:maestro', 'description' => 'Maestría', 'quantity' => 1],
             ['id' => (string) Str::uuid(), 'criterion' => 'publicaciones:articulo_indizado', 'description' => 'Artículos', 'quantity' => 4],
         ];
-        $this->put(route('applications.merits', $application), ['merits' => $merits])->assertSessionHas('success');
+        $saveMerits = route('applications.merits', $application);
+        $this->put($saveMerits, ['merits' => [[...$merits[0], 'criterion' => 'titulo']]])
+            ->assertSessionHasErrors(['merits.0.criterion' => 'Elige un criterio de esta plaza.']);
+        $this->put($saveMerits, ['merits' => $merits])->assertSessionHas('success');
         $submit = route('applications.submit', $application);
         $submission = ['confirm' => true, 'consent' => true, 'statement' => 'Declaración de prueba'];
         $this->post($submit, $submission)->assertSessionHasErrors('application');

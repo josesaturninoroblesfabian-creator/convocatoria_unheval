@@ -153,7 +153,7 @@ const availableStages = computed(() => {
 });
 const groupedMeritCriteria = computed(() => {
     const groups = new Map();
-    for (const [key, criterion] of Object.entries(props.meritCriteria)) {
+    for (const [value, criterion] of Object.entries(props.meritCriteria)) {
         if (!groups.has(criterion.rubric)) {
             groups.set(criterion.rubric, {
                 key: criterion.rubric,
@@ -163,7 +163,7 @@ const groupedMeritCriteria = computed(() => {
                 items: [],
             });
         }
-        groups.get(criterion.rubric).items.push({ key, ...criterion });
+        groups.get(criterion.rubric).items.push({ ...criterion, value });
     }
     return Array.from(groups.values());
 });
@@ -1022,7 +1022,7 @@ const finalStatus = {
                                         >
                                             <li
                                                 v-for="criterion in group.items"
-                                                :key="criterion.key"
+                                                :key="criterion.value"
                                             >
                                                 {{ criterion.name }} ·
                                                 {{ criterion.points }} puntos
@@ -1055,8 +1055,8 @@ const finalStatus = {
                                                 >
                                                     <option
                                                         v-for="criterion in group.items"
-                                                        :key="criterion.key"
-                                                        :value="criterion.key"
+                                                        :key="criterion.value"
+                                                        :value="criterion.value"
                                                     >
                                                         {{ criterion.name }} ·
                                                         {{ criterion.points }}
