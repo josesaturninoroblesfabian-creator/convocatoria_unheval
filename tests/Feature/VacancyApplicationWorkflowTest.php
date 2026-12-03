@@ -50,14 +50,20 @@ class VacancyApplicationWorkflowTest extends TestCase
                 ['key' => 'dj_nepotismo', 'label' => 'Declaración jurada de parentesco', 'required' => true],
                 ['key' => 'silabo_interno_curso_1', 'label' => 'Sílabo de la plaza', 'required' => true],
             ],
-            'external_evaluation' => ExternalEvaluationRubric::template('CONTRATO', 'DC A2'),
-            'internal_evaluation' => InternalEvaluationRubric::template('CONTRATO', 'DC A2'),
         ]);
         $transition = route('management.calls.transition', $call);
         $assignment = '/gestion/plazas/'.$vacancy->id.'/jurados';
         $this->actingAs($manager)->put($assignment, ['jurors' => $jurors->take(2)->modelKeys(), 'accesitario' => $alternate->id])
             ->assertSessionHas('success');
-        $this->post($transition, ['status' => 'PUBLICADA'])->assertSessionHasErrors('vacancies.'.$vacancy->id.'.jury');
+        $this->post($transition, ['status' => 'PUBLICADA'])->assertSessionHasErrors([
+            "vacancies.{$vacancy->id}.jury",
+            "vacancies.{$vacancy->id}.external_rubric",
+            "vacancies.{$vacancy->id}.internal_rubric",
+        ]);
+        $vacancy->update([
+            'external_evaluation' => ExternalEvaluationRubric::template('CONTRATO', 'DC A2'),
+            'internal_evaluation' => InternalEvaluationRubric::template('CONTRATO', 'DC A2'),
+        ]);
         $this->put($assignment, ['jurors' => $jurors->modelKeys(), 'accesitario' => (string) $jurors->first()->id])
             ->assertSessionHasErrors('accesitario');
         $this->put($assignment, ['jurors' => $jurors->modelKeys(), 'accesitario' => $alternate->id])->assertSessionHas('success');

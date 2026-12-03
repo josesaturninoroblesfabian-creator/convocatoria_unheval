@@ -238,12 +238,20 @@ class ManagementController extends Controller
         abort_unless(app()->environment('local') && config('recruitment.demo') && $recruitmentCall->is_demo, 404);
         DB::transaction(function () use ($recruitmentCall) {
             $call = RecruitmentCall::lockForUpdate()->findOrFail($recruitmentCall->id);
-            abort_unless($call->status === 'PUBLICADA' && $call->opens_at->isPast(), 409);
-            $call->update(['closes_at' => now()->subSecond(), 'status' => 'EN_EVALUACION']);
+            abort_unless($call->status === 'PUBLICADA', 409);
+            $cutoff = now()->startOfSecond()->subSecond();
+            if ($call->opens_at->gt($cutoff)) {
+                throw ValidationException::withMessages(['status' => 'Espera a que comience la inscripción antes de cerrar la prueba.']);
+            }
+            if ($call->closes_at->gt($cutoff)) {
+                $call->closes_at = $cutoff;
+            }
+            $call->status = 'EN_EVALUACION';
+            $call->save();
             AuditEvent::record('INSCRIPCION_DEMO_CERRADA', $call);
         });
 
-        return back()->with('success', 'Inscripción de prueba cerrada. Ya puedes revisar los expedientes enviados.');
+        return back()->with('success', 'Inscripción de prueba cerrada. La revisión sigue el cronograma de cada plaza.');
     }
 
     public function destroy(RecruitmentCall $recruitmentCall): RedirectResponse
@@ -296,10 +304,9 @@ class ManagementController extends Controller
             }
             if ($data['status'] === 'PUBLICADA') {
                 $vacancies = $call->vacancies()->withCount('titularJurors')->get();
-                $hasRubrics = $vacancies->contains(fn (Vacancy $vacancy): bool => $vacancy->external_evaluation !== null || $vacancy->internal_evaluation !== null);
-                if ($hasRubrics && $vacancies->contains(fn (Vacancy $vacancy): bool => ! VacancyEvaluationWorkflow::configured($vacancy))) {
-                    throw ValidationException::withMessages(['status' => 'La publicación queda pendiente hasta completar el flujo de evaluación por plaza.']);
-                }
+                $requiresVacancyRubrics = ! $call->rubric || $vacancies->contains(
+                    fn (Vacancy $vacancy): bool => $vacancy->external_evaluation !== null || $vacancy->internal_evaluation !== null
+                );
                 if (! $call->is_demo && ! config('recruitment.allow_official')) {
                     throw ValidationException::withMessages(['status' => 'La publicación de procesos oficiales requiere habilitar RECRUITMENT_ALLOW_OFFICIAL y validar la normativa con la universidad.']);
                 }
@@ -311,14 +318,20 @@ class ManagementController extends Controller
                     $path = 'vacancies.'.$vacancy->id.'.';
                     $name = $vacancy->school.' (AIRHSP '.$vacancy->airhsp.')';
                     $titularCount = $vacancy->titular_jurors_count;
-                    if ($hasRubrics || $call->evaluation_template) {
+                    if ($requiresVacancyRubrics || $call->evaluation_template) {
                         if ($titularCount !== 3) {
                             $publicationErrors[$path.'jury'] = $name.' tiene '.$titularCount.' titulares guardados. Se requieren exactamente 3.';
                         }
                     } elseif ($titularCount === 0) {
                         $publicationErrors[$path.'jury'] = $name.' requiere al menos un jurado titular.';
                     }
-                    if ($hasRubrics) {
+                    if ($requiresVacancyRubrics) {
+                        if ($vacancy->external_evaluation === null) {
+                            $publicationErrors[$path.'external_rubric'] = $name.' requiere guardar la rúbrica de aspectos externos.';
+                        }
+                        if ($vacancy->internal_evaluation === null) {
+                            $publicationErrors[$path.'internal_rubric'] = $name.' requiere guardar la rúbrica de aspectos internos.';
+                        }
                         $hasAptitude = ($vacancy->screening_rules['enabled'] ?? false) || collect(ApplicantScreening::configuredRequirements($vacancy))
                             ->contains(fn (array $requirement): bool => $requirement['required'] && ! ApplicantScreening::isSyllabus($requirement['key']) && $requirement['key'] !== 'bonificacion_discapacidad');
                         if (! $hasAptitude) {
@@ -341,9 +354,6 @@ class ManagementController extends Controller
                     ->contains(fn (Vacancy $vacancy): bool => ! ($vacancy->screening_rules['enabled'] ?? false));
                 if ($missingRequirements) {
                     throw ValidationException::withMessages(['status' => 'Configura los requisitos de postulación de cada ficha nueva antes de publicar.']);
-                }
-                if (! $hasRubrics && ! $call->rubric) {
-                    throw ValidationException::withMessages(['status' => 'Configura la evaluación de la convocatoria antes de publicar.']);
                 }
             }
             if ($data['status'] === 'EN_EVALUACION' && now()->startOfSecond()->lte($call->closes_at)) {

@@ -98,8 +98,11 @@ class VacancyExternalEvaluationTest extends TestCase
             ->missing('call.vacancies.0.external_evaluation')
         );
         $this->post(route('management.calls.transition', $call), ['status' => 'PUBLICADA'])->assertSessionHasErrors([
-            'status' => 'La publicación queda pendiente hasta completar el flujo de evaluación por plaza.',
-        ]);
+            "vacancies.{$vacancy->id}.internal_rubric" => "{$vacancy->school} (AIRHSP {$vacancy->airhsp}) requiere guardar la rúbrica de aspectos internos.",
+            "vacancies.{$otherVacancy->id}.external_rubric" => "{$otherVacancy->school} (AIRHSP {$otherVacancy->airhsp}) requiere guardar la rúbrica de aspectos externos.",
+            "vacancies.{$otherVacancy->id}.internal_rubric",
+        ])->assertSessionDoesntHaveErrors("vacancies.{$vacancy->id}.external_rubric");
+        $this->assertSame('BORRADOR', $call->fresh()->status);
 
         $vacancy->update(['internal_evaluation' => InternalEvaluationRubric::template('NOMBRAMIENTO', 'PRINCIPAL')]);
         $call->update(['status' => 'PUBLICADA']);
@@ -216,7 +219,9 @@ class VacancyExternalEvaluationTest extends TestCase
         $this->assertSame(8, $vacancy->internal_evaluation['rubrics'][0]['max']);
         $this->assertNull($vacancy->external_evaluation);
         $this->assertDatabaseHas('audit_events', ['action' => 'ASPECTOS_INTERNOS_CONFIGURADOS', 'subject_id' => $vacancy->id]);
-        $this->post(route('management.calls.transition', $vacancy->recruitmentCall), ['status' => 'PUBLICADA'])->assertSessionHasErrors('status');
+        $this->post(route('management.calls.transition', $vacancy->recruitmentCall), ['status' => 'PUBLICADA'])
+            ->assertSessionHasErrors("vacancies.{$vacancy->id}.external_rubric")
+            ->assertSessionDoesntHaveErrors("vacancies.{$vacancy->id}.internal_rubric");
     }
 
     private function payload(Vacancy $vacancy, bool $internal = false): array

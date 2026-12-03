@@ -647,10 +647,9 @@ function resolveRecusal(recusal) {
             <section class="modal">
                 <h2>Cerrar inscripción de prueba</h2>
                 <p>
-                    Ya no se aceptarán nuevas postulaciones en esta
-                    convocatoria. Los expedientes enviados pasarán a estar
-                    disponibles para revisión. Esta herramienta solo existe para
-                    el entorno local de demostración.
+                    Se cerrará el envío de postulaciones. El jurado podrá
+                    registrar la revisión según las fechas del cronograma de
+                    cada plaza.
                 </p>
                 <Errors :errors="closeDemoForm.errors" />
                 <div class="row end">
@@ -664,7 +663,7 @@ function resolveRecusal(recusal) {
                         :disabled="closeDemoForm.processing"
                         @click="closeDemo"
                     >
-                        Cerrar e iniciar revisión
+                        Cerrar inscripción de prueba
                     </button>
                 </div>
             </section>

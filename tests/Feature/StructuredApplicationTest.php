@@ -470,6 +470,38 @@ class StructuredApplicationTest extends TestCase
         $this->assertSame('2026-11-02 12:00:00', now()->format('Y-m-d H:i:s'));
     }
 
+    public function test_demo_can_start_evaluation_without_extending_an_expired_deadline(): void
+    {
+        $this->travelTo('2026-11-02 12:00:00');
+        $this->app['env'] = 'local';
+        $this->withoutMiddleware(PreventRequestForgery::class);
+        config(['recruitment.demo' => true]);
+        $call = RecruitmentCall::factory()->create(['closes_at' => '2026-11-02 10:30:00']);
+
+        $this->actingAs(User::factory()->manager()->create())
+            ->post(route('management.demo.close', $call))->assertSessionHas('success');
+
+        $call->refresh();
+        $this->assertSame('EN_EVALUACION', $call->status);
+        $this->assertSame('2026-11-02 10:30:00', $call->closes_at->format('Y-m-d H:i:s'));
+    }
+
+    public function test_demo_cannot_close_registration_at_its_opening_instant(): void
+    {
+        $this->travelTo('2026-11-02 12:00:00');
+        $this->app['env'] = 'local';
+        $this->withoutMiddleware(PreventRequestForgery::class);
+        config(['recruitment.demo' => true]);
+        $call = RecruitmentCall::factory()->create(['opens_at' => now()]);
+
+        $this->actingAs(User::factory()->manager()->create())
+            ->post(route('management.demo.close', $call))->assertSessionHasErrors([
+                'status' => 'Espera a que comience la inscripción antes de cerrar la prueba.',
+            ]);
+
+        $this->assertSame('PUBLICADA', $call->fresh()->status);
+    }
+
     public function test_upcoming_call_is_visible_with_documents_but_cannot_receive_applications(): void
     {
         $this->travelTo('2026-11-02');
