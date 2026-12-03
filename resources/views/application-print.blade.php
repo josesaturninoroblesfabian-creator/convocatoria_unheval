@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>@yield('title') · UNHEVAL</title>
     <style>
         body { font: 15px/1.6 Arial, sans-serif; color: #14334b; max-width: 780px; margin: 48px auto; padding: 0 22px; }
@@ -20,13 +21,16 @@
             tr { break-inside: avoid; }
             h2 { break-after: avoid; }
         }
+        @yield('document-styles')
     </style>
 </head>
-<body>
-    <small>UNIVERSIDAD NACIONAL HERMILIO VALDIZÁN · VICERRECTORADO ACADÉMICO</small>
-    <h1>@yield('title')</h1>
+<body class="@yield('document-class')">
+    @section('document-header')
+        <small>UNIVERSIDAD NACIONAL HERMILIO VALDIZÁN · VICERRECTORADO ACADÉMICO</small>
+        <h1>@yield('title')</h1>
+    @show
     @if ($application->recruitmentCall->is_demo)
-        <p><strong>DEMOSTRACIÓN. Documento de prueba sin validez oficial.</strong></p>
+        <p class="demo-notice"><strong>DEMOSTRACIÓN. Documento de prueba sin validez oficial.</strong></p>
     @endif
     @yield('content')
     <button type="button" onclick="window.print()">Imprimir / Guardar como PDF</button>
